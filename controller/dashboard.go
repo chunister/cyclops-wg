@@ -473,7 +473,7 @@ func (d *Dashboard) rotuloTemaIdioma(linhaEsquerda string) string {
 func preencheTabelaGateways(tabela *tview.Table, slots []*Slot, tema Tema) {
 	tabela.Clear()
 	cabecalho := []string{
-		T("col_gateway"), T("col_server"), T("col_internal_ip"), T("col_exit_ip"),
+		T("col_gateway"), T("col_operator"), T("col_server"), T("col_internal_ip"), T("col_exit_ip"),
 		T("col_ping"), T("col_last_switch"), T("col_failures"), T("col_state"),
 	}
 	for col, titulo := range cabecalho {
@@ -496,29 +496,30 @@ func preencheTabelaGateways(tabela *tview.Table, slots []*Slot, tema Tema) {
 		}
 		linha := i + 1
 		tabela.SetCell(linha, 0, tview.NewTableCell(s.Nome).SetTextColor(tema.Texto))
-		tabela.SetCell(linha, 1, tview.NewTableCell(s.Servidor).SetTextColor(tema.Texto))
-		tabela.SetCell(linha, 2, tview.NewTableCell(s.IP).SetTextColor(tema.Texto))
+		tabela.SetCell(linha, 1, tview.NewTableCell(s.Operador).SetTextColor(tema.Apagado))
+		tabela.SetCell(linha, 2, tview.NewTableCell(s.Servidor).SetTextColor(tema.Texto))
+		tabela.SetCell(linha, 3, tview.NewTableCell(s.IP).SetTextColor(tema.Texto))
 
 		ipSaida := s.IPSaida
 		if ipSaida == "" {
 			ipSaida = "..."
 		}
-		tabela.SetCell(linha, 3, tview.NewTableCell(ipSaida).SetTextColor(tema.Destaque))
+		tabela.SetCell(linha, 4, tview.NewTableCell(ipSaida).SetTextColor(tema.Destaque))
 
 		ping := "-"
 		if s.PingMs > 0 {
 			ping = fmt.Sprintf("%dms", s.PingMs)
 		}
-		tabela.SetCell(linha, 4, tview.NewTableCell(ping).SetTextColor(corPing(s.PingMs, tema)))
+		tabela.SetCell(linha, 5, tview.NewTableCell(ping).SetTextColor(corPing(s.PingMs, tema)))
 
 		troca := "-"
 		if !s.UltimaTroca.IsZero() {
 			troca = T("time_ago", duracaoResumida(time.Since(s.UltimaTroca)))
 		}
-		tabela.SetCell(linha, 5, tview.NewTableCell(troca).SetTextColor(tema.Apagado))
+		tabela.SetCell(linha, 6, tview.NewTableCell(troca).SetTextColor(tema.Apagado))
 
-		tabela.SetCell(linha, 6, tview.NewTableCell(fmt.Sprintf("%d", s.Falhas)).SetTextColor(tema.Texto))
-		tabela.SetCell(linha, 7, tview.NewTableCell(estado).SetTextColor(cor))
+		tabela.SetCell(linha, 7, tview.NewTableCell(fmt.Sprintf("%d", s.Falhas)).SetTextColor(tema.Texto))
+		tabela.SetCell(linha, 8, tview.NewTableCell(estado).SetTextColor(cor))
 	}
 }
 
@@ -548,17 +549,18 @@ func corPing(ms int64, tema Tema) tcell.Color {
 	}
 }
 
-// AtualizaConexoes redesenha a tabela de conexões recentes, mais nova primeiro.
-// ipSaida mapeia o IP interno de cada gateway (o que aparece em c.Gateway,
-// antes dos dois-pontos da porta) pro IP público do túnel WireGuard dele.
-func (d *Dashboard) AtualizaConexoes(conexoes []Conexao, ipSaida map[string]string) {
+// AtualizaConexoes redesenha a tabela de conexões recentes, mais nova
+// primeiro. ipSaida e operadorPorIP mapeiam o IP interno de cada gateway (o
+// que aparece em c.Gateway, antes dos dois-pontos da porta) pro IP público
+// do túnel WireGuard dele e pro rótulo do operador dono daquele pool.
+func (d *Dashboard) AtualizaConexoes(conexoes []Conexao, ipSaida, operadorPorIP map[string]string) {
 	d.app.QueueUpdateDraw(func() {
 		if d.pausado {
 			return
 		}
 		tema := d.tema()
 		d.conexoes.Clear()
-		cabecalho := []string{T("col_time"), T("col_source"), T("col_destination"), T("col_gateway"), T("col_exit_ip")}
+		cabecalho := []string{T("col_time"), T("col_source"), T("col_destination"), T("col_gateway"), T("col_exit_ip"), T("col_operator")}
 		for col, titulo := range cabecalho {
 			d.conexoes.SetCell(0, col, tview.NewTableCell(titulo).
 				SetTextColor(tema.Cabecalho).
@@ -575,14 +577,19 @@ func (d *Dashboard) AtualizaConexoes(conexoes []Conexao, ipSaida map[string]stri
 			d.conexoes.SetCell(linha, 3, tview.NewTableCell(c.Gateway).
 				SetTextColor(tema.Destaque))
 
+			host, _, err := net.SplitHostPort(c.Gateway)
 			saida := "..."
-			if host, _, err := net.SplitHostPort(c.Gateway); err == nil {
+			operador := ""
+			if err == nil {
 				if ip := ipSaida[host]; ip != "" {
 					saida = ip
 				}
+				operador = operadorPorIP[host]
 			}
 			d.conexoes.SetCell(linha, 4, tview.NewTableCell(saida).
 				SetTextColor(tema.Destaque))
+			d.conexoes.SetCell(linha, 5, tview.NewTableCell(operador).
+				SetTextColor(tema.Apagado))
 		}
 	})
 }

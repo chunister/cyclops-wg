@@ -10,6 +10,7 @@ wireguard/*.conf
 bin/
 dist/
 *.exe
+balancer/balancer
 
 # Editores e SO
 .DS_Store
@@ -20,10 +21,11 @@ dist/
 raw/
 
 # Controlador: binário compilado, o estado de cooldown dos servidores, a
-# média de latência do catálogo, as preferências do dashboard (idioma/tema)
-# e o log
+# média de latência do catálogo, as preferências do dashboard (idioma/tema),
+# o log, e os tokens de operador (segredos: scripts/add-token.sh gera os seus)
 controller/controller
 controller/controller-state.json
 controller/latencia.json
 controller/dashboard-prefs.json
 controller/controller.log
+controller/tokens.json

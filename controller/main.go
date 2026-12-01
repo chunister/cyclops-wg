@@ -1,5 +1,6 @@
-// cyclops-wg controller: sobe os gateways (ativos e reserva), mantém o
-// balanceador atualizado e promove uma reserva quando um ativo cai.
+// cyclops-wg controller: sobe o balanceador e cria pools de gateways sob
+// demanda, um por operador (token), mantendo o balanceador atualizado e
+// promovendo uma reserva de cada pool quando um ativo dele cai.
 package main
 
 import (
@@ -8,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"sync"
@@ -18,15 +20,17 @@ const papelAtivo = "ativo"
 const papelReserva = "reserva"
 
 type Slot struct {
-	Nome        string
-	Servidor    string
-	IP          string
-	IPSaida     string
-	Papel       string
-	Falhas      int
-	PingMs      int64 // último round-trip do health check bem-sucedido; 0 = nunca medido
-	UltimaTroca time.Time
-	EmReparo    bool `json:"-"`
+	Nome           string
+	Servidor       string
+	IP             string
+	IPSaida        string
+	Papel          string
+	Operador       string // rótulo do operador dono do pool deste slot, só pra exibição
+	Falhas         int
+	PingMs         int64 // último round-trip do health check bem-sucedido; 0 = nunca medido
+	UltimaTroca    time.Time
+	DegradadoDesde time.Time // zero = não está degradado agora; ver limiarPingRuimMs
+	EmReparo       bool      `json:"-"`
 }
 
 type Controlador struct {
@@ -35,10 +39,12 @@ type Controlador struct {
 	cooldown *Cooldown
 	latencia *LatenciaCatalogo // nil se LATENCY_TOP_SERVERS=0 (filtro desligado)
 	catalogo []string
+	tokens   *TokenStore
 
-	mu           sync.Mutex
-	slots        []*Slot
-	rotacionando bool
+	mu            sync.Mutex
+	pools         map[string]*PoolOperador // token -> pool do operador
+	proximoNumero int                      // numeração global dos containers de gateway, nunca reaproveitada
+	rotacionando  bool
 }
 
 func main() {
@@ -66,10 +72,6 @@ func main() {
 	if err != nil {
 		log.Fatal(T("err_catalog", err))
 	}
-	total := cfg.GatewayCount + cfg.SpareCount
-	if len(catalogo) < total {
-		log.Fatal(T("err_catalog_too_small", len(catalogo), total))
-	}
 
 	var latencia *LatenciaCatalogo
 	if cfg.LatencyTopServers > 0 {
@@ -84,6 +86,8 @@ func main() {
 		cooldown: AbreCooldown(cfg.StateFile),
 		latencia: latencia,
 		catalogo: catalogo,
+		tokens:   AbreTokens(cfg.TokensFile),
+		pools:    map[string]*PoolOperador{},
 	}
 
 	if cfg.LatencyTopServers > 0 {
@@ -96,11 +100,14 @@ func main() {
 		}()
 	}
 
-	if err := ctrl.sobeTudo(ctx); err != nil {
+	// Sem pool pré-aquecido no boot: o balanceador sobe vazio, esperando
+	// POST /pools de cada operador pra criar o pool dele sob demanda.
+	docker.RemoveSeExistir(ctx, "cyclops-balancer")
+	if err := docker.CriaBalanceador(ctx); err != nil {
 		log.Fatal(T("err_initial_boot", err))
 	}
 
-	ctrl.serveStatus()
+	ctrl.serveStatus(ctx)
 
 	if cfg.FullRotateInterval > 0 {
 		go func() {
@@ -180,10 +187,12 @@ func main() {
 		for range redesenha.C {
 			if conexoes, err := ConexoesRecentes(cfg.BalancerAddr); err == nil {
 				ipSaida := map[string]string{}
+				operadorPorIP := map[string]string{}
 				for _, s := range ctrl.CopiaSlots() {
 					ipSaida[s.IP] = s.IPSaida
+					operadorPorIP[s.IP] = s.Operador
 				}
-				dash.AtualizaConexoes(conexoes, ipSaida)
+				dash.AtualizaConexoes(conexoes, ipSaida, operadorPorIP)
 			}
 			if upload, download, err := Throughput(cfg.BalancerAddr); err == nil {
 				dash.AtualizaThroughput(upload, download)
@@ -213,293 +222,128 @@ func abreArquivoDeLog(caminho string) (*os.File, bool) {
 	return arquivo, true
 }
 
-// CopiaSlots devolve uma cópia dos slots atuais, segura para o dashboard
-// desenhar sem segurar o mutex do controlador durante o redesenho.
+// CopiaSlots devolve uma cópia dos slots de todos os pools, segura para o
+// dashboard desenhar sem segurar o mutex do controlador durante o redesenho.
 func (c *Controlador) CopiaSlots() []*Slot {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	copia := make([]*Slot, len(c.slots))
-	for i, s := range c.slots {
-		cp := *s
-		copia[i] = &cp
+	var copia []*Slot
+	for _, pool := range c.pools {
+		for _, s := range pool.Slots {
+			cp := *s
+			copia = append(copia, &cp)
+		}
 	}
 	return copia
 }
 
-// sobeTudo cria do zero os N+M gateways e o balanceador, e espera o
-// handshake inicial de cada um antes de publicar a lista no balanceador.
-func (c *Controlador) sobeTudo(ctx context.Context) error {
-	usados := map[string]bool{}
-	total := c.cfg.GatewayCount + c.cfg.SpareCount
-
-	c.docker.RemoveSeExistir(ctx, "cyclops-balancer")
-	for i := 1; i <= total; i++ {
-		c.docker.RemoveSeExistir(ctx, fmt.Sprintf("cyclops-gw-%d", i))
-	}
-
-	for i := 1; i <= total; i++ {
-		servidor, err := Escolhe(c.catalogo, usados, c.cooldown, time.Duration(c.cfg.ServerCooldown)*time.Second, c.latencia, c.cfg.LatencyTopServers)
-		if err != nil {
-			return err
-		}
-		usados[servidor] = true
-
-		nome := fmt.Sprintf("cyclops-gw-%d", i)
-		log.Print(T("log_bringing_up_gateway", nome, servidor))
-		if err := c.docker.CriaGateway(ctx, nome, servidor); err != nil {
-			return fmt.Errorf("criar %s: %w", nome, err)
-		}
-
-		papel := papelAtivo
-		if i > c.cfg.GatewayCount {
-			papel = papelReserva
-		}
-		c.slots = append(c.slots, &Slot{Nome: nome, Servidor: servidor, Papel: papel, UltimaTroca: time.Now()})
-	}
-
-	if err := c.docker.CriaBalanceador(ctx); err != nil {
-		return fmt.Errorf("criar balanceador: %w", err)
-	}
-
-	log.Print(T("log_waiting_tunnels"))
-	time.Sleep(10 * time.Second)
-	for _, s := range c.slots {
-		ip, err := c.docker.IPNaRede(ctx, s.Nome)
-		if err != nil {
-			log.Print(T("log_no_ip_yet", s.Nome, err))
-			continue
-		}
-		s.IP = ip
-		if saida, err := buscaIPSaida(ip+":1090", 8*time.Second); err == nil {
-			s.IPSaida = saida
-		} else {
-			log.Print(T("log_exit_ip_lookup_failed", s.Nome, err))
-		}
-	}
-
-	return c.publicaAtivos()
+// estaRotacionando diz se uma rotação completa já está em andamento, pra
+// POST /rotate poder responder 409 em vez de aceitar um pedido que não vai
+// fazer nada (rotacionaTodos já ignora sozinho, isso aqui é só pra dar uma
+// resposta HTTP que reflita o estado real).
+func (c *Controlador) estaRotacionando() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.rotacionando
 }
 
-// publicaAtivos manda ao balanceador a lista atual de IP:1090 dos slots ativos.
-func (c *Controlador) publicaAtivos() error {
+// enderecosSaidaAtivos lista o IP de saída de cada gateway ativo de
+// qualquer pool (ignora reserva, que não recebe tráfego do balanceador)
+// pra GET /status/ips.
+func (c *Controlador) enderecosSaidaAtivos() []string {
 	c.mu.Lock()
-	var enderecos []string
-	for _, s := range c.slots {
-		if s.Papel == papelAtivo && s.IP != "" {
-			enderecos = append(enderecos, s.IP+":1090")
-		}
-	}
-	c.mu.Unlock()
-
-	return AtualizaBalanceador(c.cfg.BalancerAddr, enderecos)
-}
-
-// cicloDeReconciliacao testa todos os slots e promove uma reserva saudável
-// no lugar de qualquer ativo que tenha acumulado HEALTH_FAILS falhas seguidas.
-func (c *Controlador) cicloDeReconciliacao(ctx context.Context) {
-	c.mu.Lock()
-	slots := append([]*Slot{}, c.slots...)
-	c.mu.Unlock()
-
-	for _, s := range slots {
-		if s.IP == "" {
-			ip, err := c.docker.IPNaRede(ctx, s.Nome)
-			if err != nil {
-				continue
+	defer c.mu.Unlock()
+	var ips []string
+	for _, pool := range c.pools {
+		for _, s := range pool.Slots {
+			if s.Papel == papelAtivo && s.IPSaida != "" {
+				ips = append(ips, s.IPSaida)
 			}
-			s.IP = ip
 		}
-		duracao, err := testaGateway(s.IP+":1090", c.cfg.HealthTarget, time.Duration(c.cfg.DialTimeout)*time.Second)
-		c.mu.Lock()
-		if err != nil {
-			s.Falhas++
-			log.Print(T("log_health_check_failed", s.Nome, s.Papel, s.Falhas, err))
-		} else {
-			s.Falhas = 0
-			s.PingMs = duracao.Milliseconds()
-		}
-		c.mu.Unlock()
 	}
-
-	c.promoveSeNecessario(ctx)
-	c.curaReservasDoentes(ctx)
+	return ips
 }
 
-// curaReservasDoentes pega qualquer reserva que acumulou HEALTH_FAILS falhas
-// (por exemplo, um gateway que já foi demovido e caiu de novo) e manda
-// reiniciar e trocar de servidor em segundo plano, do mesmo jeito que uma
-// demoção recente. Sem isso, uma reserva que falhar fora do momento da
-// promoção ficava largada para sempre, nunca mais tentando se recuperar.
-func (c *Controlador) curaReservasDoentes(ctx context.Context) {
+// gatewayPeloIPInterno acha o slot (em qualquer pool) cujo IP interno bate
+// com host, pra traduzir o endereço que o balanceador devolve (interno,
+// sem IP de saída) pro gateway e IP de saída correspondentes.
+func (c *Controlador) gatewayPeloIPInterno(host string) (nome, ipSaida string, ok bool) {
 	c.mu.Lock()
-	var doentes []*Slot
-	for _, s := range c.slots {
-		if s.Papel == papelReserva && s.Falhas >= c.cfg.HealthFails && !s.EmReparo {
-			s.EmReparo = true
-			s.Falhas = 0
-			doentes = append(doentes, s)
+	defer c.mu.Unlock()
+	for _, pool := range c.pools {
+		for _, s := range pool.Slots {
+			if s.IP == host {
+				return s.Nome, s.IPSaida, true
+			}
 		}
 	}
-	c.mu.Unlock()
-
-	for _, s := range doentes {
-		go func(s *Slot) {
-			c.reequilibraServidor(ctx, s)
-			c.mu.Lock()
-			s.EmReparo = false
-			c.mu.Unlock()
-		}(s)
-	}
+	return "", "", false
 }
 
-func (c *Controlador) promoveSeNecessario(ctx context.Context) {
-	c.mu.Lock()
-	var doente *Slot
-	var reservaBoa *Slot
-	for _, s := range c.slots {
-		if s.Papel == papelAtivo && s.Falhas >= c.cfg.HealthFails && doente == nil {
-			doente = s
-		}
-		if s.Papel == papelReserva && s.Falhas == 0 && !s.EmReparo && reservaBoa == nil {
-			reservaBoa = s
-		}
-	}
-	if doente == nil {
-		c.mu.Unlock()
-		return
-	}
-	if reservaBoa == nil {
-		c.mu.Unlock()
-		log.Print(T("log_sick_no_spare", doente.Nome))
-		if err := c.docker.ReiniciaGateway(ctx, doente.Nome); err != nil {
-			log.Print(T("log_restart_failed", doente.Nome, err))
-		}
-		return
-	}
-
-	log.Print(T("log_promoting", reservaBoa.Nome, doente.Nome))
-	doente.Papel = papelReserva
-	reservaBoa.Papel = papelAtivo
-	doente.Falhas = 0
-	doente.EmReparo = true
-	c.mu.Unlock()
-
-	if err := c.publicaAtivos(); err != nil {
-		log.Print(T("log_balancer_update_failed", err))
-	}
-
-	go func() {
-		c.reequilibraServidor(ctx, doente)
-		c.mu.Lock()
-		doente.EmReparo = false
-		c.mu.Unlock()
-	}()
-}
-
-// reequilibraServidor troca o servidor do slot que acabou de virar reserva,
-// em segundo plano, para ele voltar a ficar disponível para uma promoção futura.
-func (c *Controlador) reequilibraServidor(ctx context.Context, s *Slot) {
-	c.mu.Lock()
-	usados := map[string]bool{}
-	for _, outro := range c.slots {
-		if outro != s {
-			usados[outro.Servidor] = true
-		}
-	}
-	c.mu.Unlock()
-
-	novoServidor, err := Escolhe(c.catalogo, usados, c.cooldown, time.Duration(c.cfg.ServerCooldown)*time.Second, c.latencia, c.cfg.LatencyTopServers)
-	if err != nil {
-		log.Print(T("log_no_free_server", s.Nome, err))
-		return
-	}
-
-	rodando, err := c.docker.EstaRodando(ctx, s.Nome)
-	if err != nil {
-		log.Print(T("log_running_check_failed", s.Nome, err))
-		return
-	}
-	if !rodando {
-		log.Print(T("log_not_running_restarting", s.Nome))
-		if err := c.docker.ReiniciaGateway(ctx, s.Nome); err != nil {
-			log.Print(T("log_restart_failed", s.Nome, err))
-			return
-		}
-		if !esperaContainerRodando(ctx, c.docker, s.Nome, 30*time.Second) {
-			log.Print(T("log_not_running_in_time", s.Nome))
-			return
-		}
-	}
-
-	var trocaErr error
-	for tentativa := 1; tentativa <= 5; tentativa++ {
-		trocaErr = c.docker.TrocaServidor(ctx, s.Nome, novoServidor, 30*time.Second)
-		if trocaErr == nil {
-			break
-		}
-		time.Sleep(3 * time.Second)
-	}
-	if trocaErr != nil {
-		log.Print(T("log_switch_server_failed", s.Nome, trocaErr))
-		return
-	}
-
-	c.mu.Lock()
-	s.Servidor = novoServidor
-	s.UltimaTroca = time.Now()
-	c.mu.Unlock()
-	log.Print(T("log_now_points_to", s.Nome, novoServidor))
-
-	if saida, err := buscaIPSaida(s.IP+":1090", 8*time.Second); err == nil {
-		c.mu.Lock()
-		s.IPSaida = saida
-		c.mu.Unlock()
-	} else {
-		log.Print(T("log_new_exit_ip_lookup_failed", s.Nome, err))
-	}
-}
-
-// rotacionaTodos troca o servidor de todos os slots de uma vez, não só dos
-// que falharam, pra variar o conjunto de IPs de saída mesmo sem queda.
-// Marca todos como EmReparo durante a troca pra promoveSeNecessario não
-// tentar promover ninguém no meio da operação, e ignora um novo pedido
-// se uma rotação já estiver em andamento.
-func (c *Controlador) rotacionaTodos(ctx context.Context) {
-	c.mu.Lock()
-	if c.rotacionando {
-		c.mu.Unlock()
-		log.Print(T("log_rotation_already_running"))
-		return
-	}
-	c.rotacionando = true
-	slots := append([]*Slot{}, c.slots...)
-	for _, s := range slots {
-		s.EmReparo = true
-	}
-	c.mu.Unlock()
-
-	log.Print(T("log_rotation_start", len(slots)))
-	for _, s := range slots {
-		c.reequilibraServidor(ctx, s)
-	}
-	log.Print(T("log_rotation_done"))
-
-	c.mu.Lock()
-	for _, s := range slots {
-		s.EmReparo = false
-	}
-	c.rotacionando = false
-	c.mu.Unlock()
-}
-
-func (c *Controlador) serveStatus() {
+func (c *Controlador) serveStatus(ctx context.Context) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/status", func(w http.ResponseWriter, r *http.Request) {
-		c.mu.Lock()
-		defer c.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(c.slots)
+		json.NewEncoder(w).Encode(c.CopiaSlots())
 	})
+
+	// Só os IPs de saída dos gateways ativos agora, de todos os pools, pra
+	// quem quer essa lista sem filtrar o JSON completo de /status na mão.
+	mux.HandleFunc("/status/ips", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(c.enderecosSaidaAtivos())
+	})
+
+	// Qual gateway (e IP de saída) do PRÓPRIO pool do token atenderia a
+	// próxima conexão, sem consumir essa vez do round-robin. Precisa de
+	// token porque cada pool tem seu próprio rodízio agora; só é confiável
+	// com um cliente de cada vez nesse pool.
+	mux.HandleFunc("/next", func(w http.ResponseWriter, r *http.Request) {
+		token, _, ok := c.autentica(r)
+		if !ok {
+			http.Error(w, "token inválido ou ausente", http.StatusUnauthorized)
+			return
+		}
+		addr, err := ProximoEnderecoGateway(c.cfg.BalancerAddr, token)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusServiceUnavailable)
+			return
+		}
+		host, _, err := net.SplitHostPort(addr)
+		if err != nil {
+			host = addr
+		}
+		nome, ipSaida, ok := c.gatewayPeloIPInterno(host)
+		if !ok {
+			http.Error(w, "gateway não encontrado nos slots atuais", http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(struct {
+			Gateway string `json:"gateway"`
+			IPSaida string `json:"ip_saida"`
+		}{nome, ipSaida})
+	})
+
+	// Dispara a mesma rotação completa do atalho "r" do dashboard (troca o
+	// servidor de todos os gateways de todos os pools de uma vez),
+	// assíncrona: responde antes da rotação terminar, já que ela pode
+	// levar bem mais que um request HTTP costuma esperar.
+	mux.HandleFunc("/rotate", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		if c.estaRotacionando() {
+			w.WriteHeader(http.StatusConflict)
+			return
+		}
+		go c.rotacionaTodos(ctx)
+		w.WriteHeader(http.StatusAccepted)
+	})
+
+	c.registraRotasPools(mux, ctx)
+
 	go func() {
 		if err := http.ListenAndServe(":"+c.cfg.ControllerPort, mux); err != nil {
 			log.Print(T("log_status_server_error", err))

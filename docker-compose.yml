@@ -6,6 +6,11 @@ services:
       # gateway1:1090 é a porta interna fixa do microsocks de cada gateway,
       # não a SOCKS_PORT publicada abaixo (essa é só a entrada do balanceador).
       GATEWAYS: ${GATEWAYS:-gateway1:1090}
+      # Sem controlador neste teste rápido pra chamar PUT /pools/{token}, então
+      # BOOTSTRAP_TOKEN pré-cadastra esse único pool já na subida. Ainda exige
+      # usuário/senha SOCKS5 (usuário = este token, senha qualquer valor): veja
+      # o curl de exemplo no README.
+      BOOTSTRAP_TOKEN: ${BOOTSTRAP_TOKEN:-teste-docker-compose}
       SOCKS_PORT: 1080
       API_PORT: 8081
       HEALTH_INTERVAL: ${HEALTH_INTERVAL:-15}

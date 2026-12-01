@@ -19,7 +19,6 @@ func TestIntegracaoComBalanceadorReal(t *testing.T) {
 
 	bal := exec.Command("/tmp/cyclops-balancer")
 	bal.Env = append(bal.Environ(),
-		"GATEWAYS=127.0.0.1:1095",
 		"SOCKS_PORT=1096",
 		"API_PORT=1097",
 		"HEALTH_INTERVAL=30",
@@ -35,8 +34,8 @@ func TestIntegracaoComBalanceadorReal(t *testing.T) {
 		t.Fatalf("testaGateway deveria passar: %v", err)
 	}
 
-	if err := AtualizaBalanceador("http://127.0.0.1:1097", []string{"127.0.0.1:1095"}); err != nil {
-		t.Fatalf("AtualizaBalanceador falhou: %v", err)
+	if err := SincronizaPoolBalanceador("http://127.0.0.1:1097", "token-de-teste", []string{"127.0.0.1:1095"}, ""); err != nil {
+		t.Fatalf("SincronizaPoolBalanceador falhou: %v", err)
 	}
 
 	if _, err := testaGateway("127.0.0.1:1", "1.1.1.1:443", 300*time.Millisecond); err == nil {

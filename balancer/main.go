@@ -1,5 +1,7 @@
 // cyclops-wg balancer: um ponto de entrada SOCKS5 que distribui as conexões
-// entre os gateways WireGuard, pulando os que estiverem fora do ar.
+// entre os gateways WireGuard de cada pool, pulando os que estiverem fora
+// do ar. Não existe mais um pool único no boot: cada pool nasce quando o
+// controlador sincroniza um token (PUT /pools/{token}), sob demanda.
 package main
 
 import (
@@ -12,25 +14,33 @@ import (
 )
 
 func main() {
-	enderecos := dividePorVirgula(env("GATEWAYS", ""))
-	if len(enderecos) == 0 {
-		log.Print("GATEWAYS vazio no arranque, esperando um PUT /gateways")
-	}
-
-	pool := NovoPool(enderecos)
-
 	intervalo := time.Duration(envInt("HEALTH_INTERVAL", 15)) * time.Second
 	limiteFalhas := envInt("HEALTH_FAILS", 3)
 	alvoVerificacao := env("HEALTH_TARGET", "1.1.1.1:443")
 	timeoutConexao := time.Duration(envInt("DIAL_TIMEOUT", 10)) * time.Second
 
-	go rodaVerificacoes(pool, intervalo, limiteFalhas, alvoVerificacao, timeoutConexao)
-
 	historico := NovoHistorico(envInt("CONN_HISTORY", 20))
 	metricas := NovoMetricas()
+	gerenciador := NovoGerenciadorPools(timeoutConexao, historico, metricas)
+
+	// BOOTSTRAP_TOKEN + GATEWAYS existem só para o docker-compose.yml de
+	// teste rápido (sem controlador nenhum no ar pra chamar PUT
+	// /pools/{token}): cria um único pool já na subida, pro token dado.
+	// Continua exigindo usuário/senha SOCKS5 igual qualquer outro pool —
+	// não é um pool anônimo, só um jeito de pré-cadastrar um token fixo
+	// sem precisar de uma chamada HTTP separada.
+	if bootstrapToken := env("BOOTSTRAP_TOKEN", ""); bootstrapToken != "" {
+		if enderecos := dividePorVirgula(env("GATEWAYS", "")); len(enderecos) > 0 {
+			if err := gerenciador.Sincroniza(bootstrapToken, enderecos, ""); err != nil {
+				log.Printf("BOOTSTRAP_TOKEN: %v", err)
+			}
+		}
+	}
+
+	go rodaVerificacoes(gerenciador, intervalo, limiteFalhas, alvoVerificacao, timeoutConexao)
 
 	if porta := env("API_PORT", ""); porta != "" {
-		serveStatus(pool, historico, metricas, ":"+porta)
+		serveStatus(gerenciador, historico, metricas, ":"+porta)
 	}
 
 	escuta := ":" + env("SOCKS_PORT", "1080")
@@ -38,7 +48,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("não consegui escutar em %s: %v", escuta, err)
 	}
-	log.Printf("balanceador SOCKS5 em %s, %d gateway(s)", escuta, len(enderecos))
+	log.Printf("balanceador SOCKS5 em %s, esperando pools via PUT /pools/{token}", escuta)
 
 	for {
 		conn, err := ln.Accept()
@@ -46,7 +56,7 @@ func main() {
 			log.Printf("erro ao aceitar conexão: %v", err)
 			continue
 		}
-		go atendeCliente(conn, pool, timeoutConexao, historico, metricas)
+		go atendeCliente(conn, gerenciador, timeoutConexao, historico, metricas)
 	}
 }
 

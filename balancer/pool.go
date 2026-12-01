@@ -69,6 +69,32 @@ func (p *Pool) Escolhe() *Gateway {
 	return nil
 }
 
+// Espia devolve o gateway que a próxima chamada de Escolhe escolheria, sem
+// de fato avançar o round-robin (não mexe em p.proximo). Serve pra quem
+// quer saber com antecedência qual IP de saída vai atender a próxima
+// conexão, sem gastar uma vez do rodízio só de consulta. Só é uma previsão
+// confiável se nenhuma outra conexão entrar entre a consulta e o uso real:
+// com mais de um cliente batendo no proxy ao mesmo tempo, outra conexão
+// pode consumir essa vez do rodízio antes da sua.
+func (p *Pool) Espia() *Gateway {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	n := len(p.gateways)
+	if n == 0 {
+		return nil
+	}
+	cursor := p.proximo
+	for i := 0; i < n; i++ {
+		g := p.gateways[cursor%n]
+		cursor++
+		if g.isHealthy() {
+			return g
+		}
+	}
+	return nil
+}
+
 func (p *Pool) Todos() []*Gateway {
 	p.mu.Lock()
 	defer p.mu.Unlock()

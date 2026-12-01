@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"time"
 
 	"github.com/docker/docker/api/types/container"
@@ -110,27 +111,59 @@ func (d *Docker) CriaGateway(ctx context.Context, nome, servidor string) error {
 	return d.cli.ContainerStart(ctx, resp.ID, container.StartOptions{})
 }
 
-// socksBindings monta as publicações de porta do proxy SOCKS5 a partir de
-// cfg.SocksBindIP: "127.0.0.1" publica só no loopback, "0.0.0.0" publica em
-// todas as interfaces, e qualquer outra IP (uma interface de rede do host,
-// já validada em validaSocksBindIP) publica nela E no loopback, pra não
-// perder o acesso local só porque escolheu uma IP de rede específica.
-func socksBindings(cfg Config) []nat.PortBinding {
+// bindingsParaPorta monta as publicações de porta de um proxy SOCKS5 a
+// partir de cfg.SocksBindIP: "127.0.0.1" publica só no loopback, "0.0.0.0"
+// publica em todas as interfaces, e qualquer outra IP (uma interface de
+// rede do host, já validada em validaSocksBindIP) publica nela E no
+// loopback, pra não perder o acesso local só porque escolheu uma IP de
+// rede específica. Usada tanto pro SOCKS_PORT compartilhado quanto pra
+// cada porta dedicada de pool em portasDedicadas, que seguem a mesma
+// política de acesso.
+func bindingsParaPorta(cfg Config, porta string) []nat.PortBinding {
 	switch cfg.SocksBindIP {
 	case "127.0.0.1":
-		return []nat.PortBinding{{HostIP: "127.0.0.1", HostPort: cfg.SocksPort}}
+		return []nat.PortBinding{{HostIP: "127.0.0.1", HostPort: porta}}
 	case "0.0.0.0", "":
-		return []nat.PortBinding{{HostIP: "0.0.0.0", HostPort: cfg.SocksPort}}
+		return []nat.PortBinding{{HostIP: "0.0.0.0", HostPort: porta}}
 	default:
 		return []nat.PortBinding{
-			{HostIP: "127.0.0.1", HostPort: cfg.SocksPort},
-			{HostIP: cfg.SocksBindIP, HostPort: cfg.SocksPort},
+			{HostIP: "127.0.0.1", HostPort: porta},
+			{HostIP: cfg.SocksBindIP, HostPort: porta},
 		}
 	}
 }
 
-// CriaBalanceador sobe o balanceador na rede do projeto, publicando SOCKS_PORT e API_PORT no host.
+// portasDedicadas lista o range inteiro de portas SOCKS5 dedicadas
+// (portaDedicadaBase..+portaDedicadaQtde, em pools.go) que o balanceador
+// pode abrir sob demanda pra um pool com porta própria. Publicadas todas
+// de uma vez na criação do balanceador: uma porta publicada sem ninguém
+// escutando dentro do container só fica de ouvido, sem efeito nenhum, até
+// o balanceador abrir o listener correspondente (GerenciadorPools.Sincroniza).
+func portasDedicadas() []string {
+	portas := make([]string, portaDedicadaQtde)
+	for i := range portas {
+		portas[i] = strconv.Itoa(portaDedicadaBase + i)
+	}
+	return portas
+}
+
+// CriaBalanceador sobe o balanceador na rede do projeto, publicando
+// SOCKS_PORT, API_PORT, e todo o range de portas dedicadas no host.
 func (d *Docker) CriaBalanceador(ctx context.Context) error {
+	exposedPorts := nat.PortSet{
+		"1080/tcp": struct{}{},
+		"8081/tcp": struct{}{},
+	}
+	portBindings := nat.PortMap{
+		"1080/tcp": bindingsParaPorta(d.cfg, d.cfg.SocksPort),
+		"8081/tcp": {{HostIP: "0.0.0.0", HostPort: d.cfg.ApiPort}},
+	}
+	for _, porta := range portasDedicadas() {
+		chave := nat.Port(porta + "/tcp")
+		exposedPorts[chave] = struct{}{}
+		portBindings[chave] = bindingsParaPorta(d.cfg, porta)
+	}
+
 	cfg := &container.Config{
 		Image: d.cfg.BalancerImage,
 		Env: []string{
@@ -142,16 +175,10 @@ func (d *Docker) CriaBalanceador(ctx context.Context) error {
 			fmt.Sprintf("DIAL_TIMEOUT=%d", d.cfg.DialTimeout),
 			fmt.Sprintf("CONN_HISTORY=%d", d.cfg.ConnHistory),
 		},
-		ExposedPorts: nat.PortSet{
-			"1080/tcp": struct{}{},
-			"8081/tcp": struct{}{},
-		},
+		ExposedPorts: exposedPorts,
 	}
 	hostCfg := &container.HostConfig{
-		PortBindings: nat.PortMap{
-			"1080/tcp": socksBindings(d.cfg),
-			"8081/tcp": {{HostIP: "0.0.0.0", HostPort: d.cfg.ApiPort}},
-		},
+		PortBindings: portBindings,
 	}
 	netCfg := &network.NetworkingConfig{
 		EndpointsConfig: map[string]*network.EndpointSettings{

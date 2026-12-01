@@ -9,8 +9,8 @@ import (
 )
 
 type Config struct {
-	GatewayCount         int
-	SpareCount           int
+	SparePerPool         int // reservas dedicadas de cada pool, somadas ao "tamanho" pedido em POST /pools
+	MaxGateways          int // teto de containers de gateway simultâneos, somando todos os pools
 	WGPrivateKey         string
 	WGAddress            string
 	ServersDir           string
@@ -38,6 +38,8 @@ type Config struct {
 	LatencyCheckInterval int    // segundos entre re-pings do catálogo inteiro
 	LatencyFile          string
 	PrefsFile            string // "" desliga: idioma/tema do dashboard não são salvos entre execuções
+	DegradedPromoteAfter int    // segundos; 0 desliga. Promove uma reserva se um ativo ficar degradado (ping alto) por mais tempo que isso, mesmo sem falha de verdade.
+	TokensFile           string // tokens de operador (usuário/senha SOCKS5 e "Authorization: Bearer") geridos por scripts/add-token.sh
 }
 
 // diretorioExecutavel devolve a pasta onde o binário compilado do
@@ -74,8 +76,8 @@ func carregaConfig() Config {
 	exeDir := diretorioExecutavel()
 	raiz := resolveRelativo(exeDir, env("REPO_ROOT", ".."))
 	return Config{
-		GatewayCount:         envInt("GATEWAY_COUNT", 10),
-		SpareCount:           envInt("SPARE_COUNT", 3),
+		SparePerPool:         envInt("SPARE_PER_POOL", 2),
+		MaxGateways:          envInt("MAX_GATEWAYS", 15),
 		WGPrivateKey:         env("WG_PRIVATE_KEY", ""),
 		WGAddress:            env("WG_ADDRESS", "10.14.0.2/16"),
 		ServersDir:           resolveRelativo(exeDir, env("SERVERS_DIR", filepath.Join(raiz, "servers"))),
@@ -103,6 +105,8 @@ func carregaConfig() Config {
 		LatencyCheckInterval: envInt("LATENCY_CHECK_INTERVAL", 600),
 		LatencyFile:          resolveRelativo(exeDir, env("LATENCY_FILE", "./latencia.json")),
 		PrefsFile:            resolveRelativo(exeDir, env("PREFS_FILE", "./dashboard-prefs.json")),
+		DegradedPromoteAfter: envInt("DEGRADED_PROMOTE_AFTER", 300),
+		TokensFile:           resolveRelativo(exeDir, env("TOKENS_FILE", "./tokens.json")),
 	}
 }
 

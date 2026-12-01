@@ -11,28 +11,65 @@ import (
 	"time"
 )
 
-// Servidor SOCKS5 mínimo: sem autenticação, só o comando CONNECT (RFC 1928).
-// É a parte que fala com o cliente (Burp, curl, etc.). A conexão com o
-// gateway escolhido usa o mesmo protocolo, do lado cliente, em dial.go.
+// Servidor SOCKS5 (RFC 1928) com duas portas de entrada possíveis:
+//   - a porta compartilhada (SOCKS_PORT), que exige autenticação por
+//     usuário/senha (RFC 1929): o usuário é um token emitido pelo admin
+//     (scripts/add-token.sh), que identifica o pool de gateways daquele
+//     operador. A senha não é validada, pode ser qualquer valor: o token
+//     já é a credencial.
+//   - uma porta dedicada por pool, opcional, aberta por GerenciadorPools só
+//     quando o controlador pede uma (POST /pools com porta_dedicada=true):
+//     nela não é preciso usuário/senha, porque a própria porta já
+//     identifica o pool.
+//
+// Em ambos os casos, só o comando CONNECT é suportado.
 
 const (
-	socks5Versao   = 0x05
-	semAutenticar  = 0x00
-	comandoConnect = 0x01
-	tipoIPv4       = 0x01
-	tipoDominio    = 0x03
-	tipoIPv6       = 0x04
+	socks5Versao       = 0x05
+	semAutenticar      = 0x00
+	usuarioSenha       = 0x02
+	semMetodoAceitavel = 0xFF
+	comandoConnect     = 0x01
+	tipoIPv4           = 0x01
+	tipoDominio        = 0x03
+	tipoIPv6           = 0x04
 )
 
-func atendeCliente(conexao net.Conn, pool *Pool, timeoutConexao time.Duration, historico *HistoricoConexoes, metricas *Metricas) {
+// atendeCliente trata uma conexão na porta compartilhada: exige
+// autenticação por token antes de escolher o gateway do pool dele.
+func atendeCliente(conexao net.Conn, gerenciador *GerenciadorPools, timeoutConexao time.Duration, historico *HistoricoConexoes, metricas *Metricas) {
 	defer conexao.Close()
 	conexao.SetDeadline(time.Now().Add(30 * time.Second))
 
-	if err := saudacao(conexao); err != nil {
-		log.Printf("saudação SOCKS5 falhou: %v", err)
+	token, err := saudacaoComToken(conexao, gerenciador)
+	if err != nil {
+		log.Printf("autenticação SOCKS5 falhou: %v", err)
 		return
 	}
+	pool := gerenciador.Pool(token)
+	if pool == nil {
+		log.Printf("token sem pool ativo: %s", token)
+		return
+	}
+	atendeComPool(conexao, pool, timeoutConexao, historico, metricas)
+}
 
+// atendeClienteSemAuth trata uma conexão numa porta dedicada: a porta já
+// identifica o pool, então não pede usuário/senha.
+func atendeClienteSemAuth(conexao net.Conn, pool *Pool, timeoutConexao time.Duration, historico *HistoricoConexoes, metricas *Metricas) {
+	defer conexao.Close()
+	conexao.SetDeadline(time.Now().Add(30 * time.Second))
+
+	if err := saudacaoSemAuth(conexao); err != nil {
+		log.Printf("saudação SOCKS5 (porta dedicada) falhou: %v", err)
+		return
+	}
+	atendeComPool(conexao, pool, timeoutConexao, historico, metricas)
+}
+
+// atendeComPool é o miolo compartilhado pelas duas portas de entrada:
+// escolhe um gateway do pool, abre a conexão upstream e repassa o tráfego.
+func atendeComPool(conexao net.Conn, pool *Pool, timeoutConexao time.Duration, historico *HistoricoConexoes, metricas *Metricas) {
 	destino, err := leRequisicaoConnect(conexao)
 	if err != nil {
 		log.Printf("requisição SOCKS5 inválida: %v", err)
@@ -67,7 +104,74 @@ func atendeCliente(conexao net.Conn, pool *Pool, timeoutConexao time.Duration, h
 	repassa(conexao, upstream, metricas)
 }
 
-func saudacao(c net.Conn) error {
+// saudacaoComToken faz a negociação de método do SOCKS5 exigindo
+// usuário/senha (RFC 1929): recusa com 0xFF se o cliente não oferecer o
+// método 0x02, e com status de falha na subnegociação se o usuário
+// (token) não corresponder a nenhum pool ativo. A senha é lida mas não
+// validada. Devolve o token em caso de sucesso.
+func saudacaoComToken(c net.Conn, gerenciador *GerenciadorPools) (string, error) {
+	cabecalho := make([]byte, 2)
+	if _, err := io.ReadFull(c, cabecalho); err != nil {
+		return "", err
+	}
+	if cabecalho[0] != socks5Versao {
+		return "", errors.New("versão não suportada")
+	}
+	metodos := make([]byte, cabecalho[1])
+	if _, err := io.ReadFull(c, metodos); err != nil {
+		return "", err
+	}
+	oferece := false
+	for _, m := range metodos {
+		if m == usuarioSenha {
+			oferece = true
+			break
+		}
+	}
+	if !oferece {
+		c.Write([]byte{socks5Versao, semMetodoAceitavel})
+		return "", errors.New("cliente não ofereceu autenticação por usuário/senha")
+	}
+	if _, err := c.Write([]byte{socks5Versao, usuarioSenha}); err != nil {
+		return "", err
+	}
+
+	subCabecalho := make([]byte, 2)
+	if _, err := io.ReadFull(c, subCabecalho); err != nil {
+		return "", err
+	}
+	if subCabecalho[0] != 0x01 {
+		return "", errors.New("versão de subnegociação usuário/senha não suportada")
+	}
+	usuario := make([]byte, subCabecalho[1])
+	if _, err := io.ReadFull(c, usuario); err != nil {
+		return "", err
+	}
+	tamSenha := make([]byte, 1)
+	if _, err := io.ReadFull(c, tamSenha); err != nil {
+		return "", err
+	}
+	senha := make([]byte, tamSenha[0])
+	if _, err := io.ReadFull(c, senha); err != nil {
+		return "", err
+	}
+	_ = senha // não validada: o token (usuário) já é a credencial
+
+	token := string(usuario)
+	if gerenciador.Pool(token) == nil {
+		c.Write([]byte{0x01, 0x01}) // falha na subnegociação
+		return "", fmt.Errorf("token desconhecido: %s", token)
+	}
+	if _, err := c.Write([]byte{0x01, 0x00}); err != nil {
+		return "", err
+	}
+	return token, nil
+}
+
+// saudacaoSemAuth é a negociação de método sem autenticação (RFC 1928
+// puro): usada só na porta dedicada de um pool, onde a própria porta já
+// identifica quem pode conectar.
+func saudacaoSemAuth(c net.Conn) error {
 	cabecalho := make([]byte, 2)
 	if _, err := io.ReadFull(c, cabecalho); err != nil {
 		return err

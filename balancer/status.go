@@ -4,25 +4,51 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strings"
 )
 
 type statusGateway struct {
+	Token   string `json:"token"`
 	Addr    string `json:"addr"`
 	Healthy bool   `json:"healthy"`
 }
 
-// serveStatus expõe GET /status com o estado de cada gateway, e GET
-// /conexoes com as últimas conexões vistas. Serve para acompanhar a
-// rotação de fora, sem precisar ler o log.
-func serveStatus(pool *Pool, historico *HistoricoConexoes, metricas *Metricas, endereco string) {
+// serveStatus expõe GET /status com o estado de cada gateway de cada pool,
+// GET /conexoes com as últimas conexões vistas, e as rotas que só o
+// controlador chama: PUT/DELETE /pools/{token} pra sincronizar ou liberar
+// o pool de um operador.
+func serveStatus(gerenciador *GerenciadorPools, historico *HistoricoConexoes, metricas *Metricas, endereco string) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/status", func(w http.ResponseWriter, r *http.Request) {
 		var lista []statusGateway
-		for _, g := range pool.Todos() {
-			lista = append(lista, statusGateway{Addr: g.Addr, Healthy: g.isHealthy()})
+		for token, gateways := range gerenciador.Todos() {
+			for _, g := range gateways {
+				lista = append(lista, statusGateway{Token: token, Addr: g.Addr, Healthy: g.isHealthy()})
+			}
 		}
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(lista)
+	})
+	// Qual gateway do pool de ?token= atenderia a próxima conexão, sem de
+	// fato consumir essa vez do rodízio. Usado pelo GET /next (autenticado)
+	// do controlador, que já devolve o IP de saída (aqui o balanceador só
+	// conhece o endereço interno).
+	mux.HandleFunc("/next", func(w http.ResponseWriter, r *http.Request) {
+		token := r.URL.Query().Get("token")
+		pool := gerenciador.Pool(token)
+		if pool == nil {
+			http.Error(w, "pool não encontrado para este token", http.StatusNotFound)
+			return
+		}
+		gw := pool.Espia()
+		if gw == nil {
+			http.Error(w, "nenhum gateway saudável", http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(struct {
+			Addr string `json:"addr"`
+		}{gw.Addr})
 	})
 	mux.HandleFunc("/conexoes", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -38,26 +64,40 @@ func serveStatus(pool *Pool, historico *HistoricoConexoes, metricas *Metricas, e
 			DownloadBytes int64 `json:"download_bytes"`
 		}{upload, download})
 	})
-	// Só o controlador chama isso, para trocar quem está ativo sem reiniciar o balanceador.
-	mux.HandleFunc("/gateways", func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPut {
+	// Só o controlador chama isso: cria/atualiza (PUT) ou libera (DELETE) o
+	// pool do token identificado pelo resto do caminho.
+	mux.HandleFunc("/pools/", func(w http.ResponseWriter, r *http.Request) {
+		token := strings.TrimPrefix(r.URL.Path, "/pools/")
+		if token == "" {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		switch r.Method {
+		case http.MethodPut:
+			corpo, err := io.ReadAll(io.LimitReader(r.Body, 1<<16))
+			if err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			var pedido struct {
+				Enderecos []string `json:"enderecos"`
+				Porta     string   `json:"porta"`
+			}
+			if err := json.Unmarshal(corpo, &pedido); err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			if err := gerenciador.Sincroniza(token, pedido.Enderecos, pedido.Porta); err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+		case http.MethodDelete:
+			gerenciador.Remove(token)
+			w.WriteHeader(http.StatusNoContent)
+		default:
 			w.WriteHeader(http.StatusMethodNotAllowed)
-			return
 		}
-		corpo, err := io.ReadAll(io.LimitReader(r.Body, 1<<16))
-		if err != nil {
-			w.WriteHeader(http.StatusBadRequest)
-			return
-		}
-		var pedido struct {
-			Enderecos []string `json:"enderecos"`
-		}
-		if err := json.Unmarshal(corpo, &pedido); err != nil {
-			w.WriteHeader(http.StatusBadRequest)
-			return
-		}
-		pool.DefineGateways(pedido.Enderecos)
-		w.WriteHeader(http.StatusNoContent)
 	})
 	go http.ListenAndServe(endereco, mux)
 }
