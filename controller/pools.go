@@ -184,7 +184,7 @@ func (c *Controlador) publicaPool(token string, pool *PoolOperador) error {
 			enderecos = append(enderecos, s.IP+":1090")
 		}
 	}
-	return SincronizaPoolBalanceador(c.cfg.BalancerAddr, token, enderecos, pool.PortaDedicada)
+	return SincronizaPoolBalanceador(c.cfg.BalancerAddr, token, enderecos, pool.PortaDedicada, c.cfg.InternalToken)
 }
 
 // RemovePool libera o pool do token: remove os containers, e tira o pool
@@ -200,7 +200,7 @@ func (c *Controlador) RemovePool(ctx context.Context, token string) error {
 	c.mu.Unlock()
 
 	c.removeContainers(ctx, pool.Slots)
-	if err := RemovePoolBalanceador(c.cfg.BalancerAddr, token); err != nil {
+	if err := RemovePoolBalanceador(c.cfg.BalancerAddr, token, c.cfg.InternalToken); err != nil {
 		log.Print(T("log_balancer_update_failed", err))
 	}
 	log.Print(T("log_pool_removed", pool.Operador))

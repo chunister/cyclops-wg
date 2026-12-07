@@ -40,7 +40,11 @@ func main() {
 	go rodaVerificacoes(gerenciador, intervalo, limiteFalhas, alvoVerificacao, timeoutConexao)
 
 	if porta := env("API_PORT", ""); porta != "" {
-		serveStatus(gerenciador, historico, metricas, ":"+porta)
+		segredo := env("INTERNAL_TOKEN", "")
+		if segredo == "" {
+			log.Print("INTERNAL_TOKEN não definido: a API do balanceador fica só de leitura (PUT/DELETE /pools recusados)")
+		}
+		serveStatus(gerenciador, historico, metricas, ":"+porta, segredo)
 	}
 
 	escuta := ":" + env("SOCKS_PORT", "1080")

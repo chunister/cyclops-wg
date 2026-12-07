@@ -2,6 +2,7 @@ package main
 
 import (
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"io"
@@ -27,13 +28,46 @@ type statusGateway struct {
 // GET /conexoes com as últimas conexões vistas, e as rotas que só o
 // controlador chama: PUT/DELETE /pools/{token} pra sincronizar ou liberar
 // o pool de um operador.
-func serveStatus(gerenciador *GerenciadorPools, historico *HistoricoConexoes, metricas *Metricas, endereco string) {
-	go http.ListenAndServe(endereco, novoMux(gerenciador, historico, metricas))
+func serveStatus(gerenciador *GerenciadorPools, historico *HistoricoConexoes, metricas *Metricas, endereco, segredo string) {
+	go http.ListenAndServe(endereco, novoMux(gerenciador, historico, metricas, segredo))
+}
+
+// cabecalhoSegredo é o cabeçalho com que o controlador prova ser quem
+// está falando com a API do balanceador.
+const cabecalhoSegredo = "X-Internal-Token"
+
+// exigeSegredo protege a API do balanceador (porta 8081).
+//
+// Com segredo configurado (INTERNAL_TOKEN, gerado pelo controlador a cada
+// subida), toda rota exige o cabeçalho X-Internal-Token com esse valor,
+// comparado em tempo constante.
+//
+// Sem segredo (teste rápido do docker-compose, sem controlador), a leitura
+// continua aberta, mas qualquer método que não seja GET/HEAD é recusado
+// com 403: sem isso, qualquer um que alcançasse a porta poderia cadastrar
+// um pool com um token inventado (PUT /pools/{token}).
+func exigeSegredo(segredo string, proximo http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if segredo == "" {
+			if r.Method != http.MethodGet && r.Method != http.MethodHead {
+				http.Error(w, "escrita desabilitada: defina INTERNAL_TOKEN", http.StatusForbidden)
+				return
+			}
+			proximo.ServeHTTP(w, r)
+			return
+		}
+		recebido := r.Header.Get(cabecalhoSegredo)
+		if subtle.ConstantTimeCompare([]byte(recebido), []byte(segredo)) != 1 {
+			http.Error(w, "segredo interno inválido ou ausente", http.StatusUnauthorized)
+			return
+		}
+		proximo.ServeHTTP(w, r)
+	})
 }
 
 // novoMux monta as rotas da API do balanceador. Separado de serveStatus pra
 // poder ser testado com httptest, sem abrir uma porta de verdade.
-func novoMux(gerenciador *GerenciadorPools, historico *HistoricoConexoes, metricas *Metricas) *http.ServeMux {
+func novoMux(gerenciador *GerenciadorPools, historico *HistoricoConexoes, metricas *Metricas, segredo string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/status", func(w http.ResponseWriter, r *http.Request) {
 		var lista []statusGateway
@@ -115,5 +149,5 @@ func novoMux(gerenciador *GerenciadorPools, historico *HistoricoConexoes, metric
 			w.WriteHeader(http.StatusMethodNotAllowed)
 		}
 	})
-	return mux
+	return exigeSegredo(segredo, mux)
 }

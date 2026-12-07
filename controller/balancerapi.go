@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -18,10 +20,53 @@ type Conexao struct {
 	Gateway string    `json:"gateway"`
 }
 
-// ConexoesRecentes busca as últimas conexões vistas pelo balanceador.
-func ConexoesRecentes(enderecoAPI string) ([]Conexao, error) {
+// cabecalhoSegredo é o cabeçalho com que o controlador prova ao balanceador
+// que é ele quem está chamando a API (porta 8081): o balanceador o exige em
+// todas as rotas quando tem INTERNAL_TOKEN.
+const cabecalhoSegredo = "X-Internal-Token"
+
+// geraSegredoInterno cria o segredo compartilhado entre controlador e
+// balanceador: 32 bytes aleatórios em hexadecimal. É gerado de novo a cada
+// subida do controlador, que também recria o balanceador, então os dois
+// nunca ficam dessincronizados e ninguém precisa configurar nada.
+func geraSegredoInterno() (string, error) {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b), nil
+}
+
+// chamaBalanceador faz um pedido à API do balanceador já com o segredo
+// interno no cabeçalho, pra nenhuma função esquecer de mandá-lo.
+func chamaBalanceador(metodo, endereco, segredo string, corpo []byte) (*http.Response, error) {
+	var leitor *bytes.Reader
+	if corpo != nil {
+		leitor = bytes.NewReader(corpo)
+	}
+	var req *http.Request
+	var err error
+	if leitor != nil {
+		req, err = http.NewRequest(metodo, endereco, leitor)
+	} else {
+		req, err = http.NewRequest(metodo, endereco, nil)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if corpo != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if segredo != "" {
+		req.Header.Set(cabecalhoSegredo, segredo)
+	}
 	cliente := &http.Client{Timeout: 5 * time.Second}
-	resp, err := cliente.Get(enderecoAPI + "/conexoes")
+	return cliente.Do(req)
+}
+
+// ConexoesRecentes busca as últimas conexões vistas pelo balanceador.
+func ConexoesRecentes(enderecoAPI, segredo string) ([]Conexao, error) {
+	resp, err := chamaBalanceador(http.MethodGet, enderecoAPI+"/conexoes", segredo, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -41,9 +86,8 @@ func ConexoesRecentes(enderecoAPI string) ([]Conexao, error) {
 // Throughput busca os totais acumulados de upload/download do balanceador.
 // Quem chama calcula a taxa comparando duas leituras no tempo, como o
 // dashboard já faz com a amostra de CPU do host.
-func Throughput(enderecoAPI string) (upload, download int64, err error) {
-	cliente := &http.Client{Timeout: 5 * time.Second}
-	resp, err := cliente.Get(enderecoAPI + "/throughput")
+func Throughput(enderecoAPI, segredo string) (upload, download int64, err error) {
+	resp, err := chamaBalanceador(http.MethodGet, enderecoAPI+"/throughput", segredo, nil)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -67,9 +111,8 @@ func Throughput(enderecoAPI string) (upload, download int64, err error) {
 // interno, host:porta) do pool de token atenderia a próxima conexão, sem
 // consumir essa vez do round-robin. Usado por GET /next do controlador pra
 // resolver o IP de saída correspondente antes de devolver a resposta.
-func ProximoEnderecoGateway(enderecoAPI, token string) (string, error) {
-	cliente := &http.Client{Timeout: 5 * time.Second}
-	resp, err := cliente.Get(enderecoAPI + "/next?token=" + url.QueryEscape(token))
+func ProximoEnderecoGateway(enderecoAPI, token, segredo string) (string, error) {
+	resp, err := chamaBalanceador(http.MethodGet, enderecoAPI+"/next?token="+url.QueryEscape(token), segredo, nil)
 	if err != nil {
 		return "", err
 	}
@@ -92,7 +135,7 @@ func ProximoEnderecoGateway(enderecoAPI, token string) (string, error) {
 // gateways ativos do pool de token, e a porta dedicada dele (ou "" se não
 // tiver uma), via PUT /pools/{token}. Cria o pool no balanceador se ainda
 // não existir, ou atualiza o já existente, sem precisar reiniciá-lo.
-func SincronizaPoolBalanceador(enderecoAPI, token string, enderecos []string, porta string) error {
+func SincronizaPoolBalanceador(enderecoAPI, token string, enderecos []string, porta, segredo string) error {
 	corpo, err := json.Marshal(struct {
 		Enderecos []string `json:"enderecos"`
 		Porta     string   `json:"porta"`
@@ -101,14 +144,7 @@ func SincronizaPoolBalanceador(enderecoAPI, token string, enderecos []string, po
 		return err
 	}
 
-	req, err := http.NewRequest(http.MethodPut, enderecoAPI+"/pools/"+url.PathEscape(token), bytes.NewReader(corpo))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/json")
-
-	cliente := &http.Client{Timeout: 5 * time.Second}
-	resp, err := cliente.Do(req)
+	resp, err := chamaBalanceador(http.MethodPut, enderecoAPI+"/pools/"+url.PathEscape(token), segredo, corpo)
 	if err != nil {
 		return err
 	}
@@ -123,14 +159,8 @@ func SincronizaPoolBalanceador(enderecoAPI, token string, enderecos []string, po
 // RemovePoolBalanceador libera o pool de token no balanceador (fecha a
 // porta dedicada, se houver, e tira o pool da rotação), via DELETE
 // /pools/{token}.
-func RemovePoolBalanceador(enderecoAPI, token string) error {
-	req, err := http.NewRequest(http.MethodDelete, enderecoAPI+"/pools/"+url.PathEscape(token), nil)
-	if err != nil {
-		return err
-	}
-
-	cliente := &http.Client{Timeout: 5 * time.Second}
-	resp, err := cliente.Do(req)
+func RemovePoolBalanceador(enderecoAPI, token, segredo string) error {
+	resp, err := chamaBalanceador(http.MethodDelete, enderecoAPI+"/pools/"+url.PathEscape(token), segredo, nil)
 	if err != nil {
 		return err
 	}

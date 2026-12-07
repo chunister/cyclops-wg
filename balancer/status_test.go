@@ -11,12 +11,34 @@ import (
 
 func novoServidorDeTeste(t *testing.T) (*httptest.Server, *GerenciadorPools) {
 	t.Helper()
+	return novoServidorComSegredo(t, "")
+}
+
+func novoServidorComSegredo(t *testing.T, segredo string) (*httptest.Server, *GerenciadorPools) {
+	t.Helper()
 	historico := NovoHistorico(5)
 	metricas := NovoMetricas()
 	g := NovoGerenciadorPools(time.Second, historico, metricas)
-	srv := httptest.NewServer(novoMux(g, historico, metricas))
+	srv := httptest.NewServer(novoMux(g, historico, metricas, segredo))
 	t.Cleanup(srv.Close)
 	return srv, g
+}
+
+func pede(t *testing.T, metodo, url, segredo, corpo string) int {
+	t.Helper()
+	req, err := http.NewRequest(metodo, url, strings.NewReader(corpo))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if segredo != "" {
+		req.Header.Set("X-Internal-Token", segredo)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	return resp.StatusCode
 }
 
 func corpoDe(t *testing.T, resp *http.Response) string {
@@ -81,5 +103,59 @@ func TestIdDoPoolNaoRevelaOToken(t *testing.T) {
 	}
 	if strings.Contains(token, id) {
 		t.Fatalf("o id %q é um pedaço do próprio token", id)
+	}
+}
+
+// Com INTERNAL_TOKEN definido, toda rota da API do balanceador (leitura e
+// escrita) exige o cabeçalho X-Internal-Token: só o controlador o conhece.
+func TestAPIExigeSegredoInterno(t *testing.T) {
+	const segredo = "segredo-interno-de-teste"
+	srv, _ := novoServidorComSegredo(t, segredo)
+	corpo := `{"enderecos":["a:1090"],"porta":""}`
+
+	for _, rota := range []string{"/status", "/conexoes", "/throughput", "/next?token=x"} {
+		if c := pede(t, http.MethodGet, srv.URL+rota, "", ""); c != http.StatusUnauthorized {
+			t.Errorf("GET %s sem segredo: esperava 401, veio %d", rota, c)
+		}
+		if c := pede(t, http.MethodGet, srv.URL+rota, "errado", ""); c != http.StatusUnauthorized {
+			t.Errorf("GET %s com segredo errado: esperava 401, veio %d", rota, c)
+		}
+	}
+	if c := pede(t, http.MethodPut, srv.URL+"/pools/tok", "", corpo); c != http.StatusUnauthorized {
+		t.Errorf("PUT /pools sem segredo: esperava 401, veio %d", c)
+	}
+	if c := pede(t, http.MethodDelete, srv.URL+"/pools/tok", "", ""); c != http.StatusUnauthorized {
+		t.Errorf("DELETE /pools sem segredo: esperava 401, veio %d", c)
+	}
+
+	if c := pede(t, http.MethodGet, srv.URL+"/status", segredo, ""); c != http.StatusOK {
+		t.Errorf("GET /status com segredo: esperava 200, veio %d", c)
+	}
+	if c := pede(t, http.MethodPut, srv.URL+"/pools/tok", segredo, corpo); c != http.StatusNoContent {
+		t.Errorf("PUT /pools com segredo: esperava 204, veio %d", c)
+	}
+	if c := pede(t, http.MethodDelete, srv.URL+"/pools/tok", segredo, ""); c != http.StatusNoContent {
+		t.Errorf("DELETE /pools com segredo: esperava 204, veio %d", c)
+	}
+}
+
+// Sem INTERNAL_TOKEN (teste rápido do docker-compose, sem controlador),
+// a leitura continua aberta mas a escrita é recusada: ninguém pode
+// cadastrar um pool com um token inventado.
+func TestSemSegredoRecusaEscritaMasPermiteLeitura(t *testing.T) {
+	srv, g := novoServidorDeTeste(t)
+	corpo := `{"enderecos":["a:1090"],"porta":""}`
+
+	if c := pede(t, http.MethodGet, srv.URL+"/status", "", ""); c != http.StatusOK {
+		t.Errorf("GET /status sem segredo configurado: esperava 200, veio %d", c)
+	}
+	if c := pede(t, http.MethodPut, srv.URL+"/pools/invasor", "", corpo); c != http.StatusForbidden {
+		t.Errorf("PUT /pools sem segredo configurado: esperava 403, veio %d", c)
+	}
+	if c := pede(t, http.MethodDelete, srv.URL+"/pools/invasor", "", ""); c != http.StatusForbidden {
+		t.Errorf("DELETE /pools sem segredo configurado: esperava 403, veio %d", c)
+	}
+	if g.Pool("invasor") != nil {
+		t.Fatal("o PUT recusado não deveria ter criado o pool")
 	}
 }

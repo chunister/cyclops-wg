@@ -39,6 +39,7 @@ type Config struct {
 	LatencyFile          string
 	PrefsFile            string // "" desliga: idioma/tema do dashboard não são salvos entre execuções
 	DegradedPromoteAfter int    // segundos; 0 desliga. Promove uma reserva se um ativo ficar degradado (ping alto) por mais tempo que isso, mesmo sem falha de verdade.
+	InternalToken        string // segredo entre controlador e balanceador (X-Internal-Token); gerado a cada subida se não vier de INTERNAL_TOKEN
 	TokensFile           string // tokens de operador (usuário/senha SOCKS5 e "Authorization: Bearer") geridos por scripts/add-token.sh
 }
 
@@ -106,6 +107,7 @@ func carregaConfig() Config {
 		LatencyFile:          resolveRelativo(exeDir, env("LATENCY_FILE", "./latencia.json")),
 		PrefsFile:            resolveRelativo(exeDir, env("PREFS_FILE", "./dashboard-prefs.json")),
 		DegradedPromoteAfter: envInt("DEGRADED_PROMOTE_AFTER", 300),
+		InternalToken:        env("INTERNAL_TOKEN", ""),
 		TokensFile:           resolveRelativo(exeDir, env("TOKENS_FILE", "./tokens.json")),
 	}
 }

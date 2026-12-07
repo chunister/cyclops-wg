@@ -54,6 +54,14 @@ func main() {
 		log.Fatal(T("err_wg_key_required"))
 	}
 
+	if cfg.InternalToken == "" {
+		segredo, err := geraSegredoInterno()
+		if err != nil {
+			log.Fatal(T("err_internal_secret", err))
+		}
+		cfg.InternalToken = segredo
+	}
+
 	docker, err := NovoDocker(cfg)
 	if err != nil {
 		log.Fatal(T("err_docker", err))
@@ -185,7 +193,7 @@ func main() {
 		redesenha := time.NewTicker(2 * time.Second)
 		defer redesenha.Stop()
 		for range redesenha.C {
-			if conexoes, err := ConexoesRecentes(cfg.BalancerAddr); err == nil {
+			if conexoes, err := ConexoesRecentes(cfg.BalancerAddr, cfg.InternalToken); err == nil {
 				ipSaida := map[string]string{}
 				operadorPorIP := map[string]string{}
 				for _, s := range ctrl.CopiaSlots() {
@@ -194,7 +202,7 @@ func main() {
 				}
 				dash.AtualizaConexoes(conexoes, ipSaida, operadorPorIP)
 			}
-			if upload, download, err := Throughput(cfg.BalancerAddr); err == nil {
+			if upload, download, err := Throughput(cfg.BalancerAddr, cfg.InternalToken); err == nil {
 				dash.AtualizaThroughput(upload, download)
 			}
 		}
@@ -304,7 +312,7 @@ func (c *Controlador) serveStatus(ctx context.Context) {
 			http.Error(w, "token inválido ou ausente", http.StatusUnauthorized)
 			return
 		}
-		addr, err := ProximoEnderecoGateway(c.cfg.BalancerAddr, token)
+		addr, err := ProximoEnderecoGateway(c.cfg.BalancerAddr, token, c.cfg.InternalToken)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusServiceUnavailable)
 			return

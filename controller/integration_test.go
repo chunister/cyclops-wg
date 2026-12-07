@@ -22,6 +22,7 @@ func TestIntegracaoComBalanceadorReal(t *testing.T) {
 		"SOCKS_PORT=1096",
 		"API_PORT=1097",
 		"HEALTH_INTERVAL=30",
+		"INTERNAL_TOKEN=segredo-de-teste",
 	)
 	if err := bal.Start(); err != nil {
 		t.Skipf("balanceador indisponível: %v", err)
@@ -34,7 +35,7 @@ func TestIntegracaoComBalanceadorReal(t *testing.T) {
 		t.Fatalf("testaGateway deveria passar: %v", err)
 	}
 
-	if err := SincronizaPoolBalanceador("http://127.0.0.1:1097", "token-de-teste", []string{"127.0.0.1:1095"}, ""); err != nil {
+	if err := SincronizaPoolBalanceador("http://127.0.0.1:1097", "token-de-teste", []string{"127.0.0.1:1095"}, "", "segredo-de-teste"); err != nil {
 		t.Fatalf("SincronizaPoolBalanceador falhou: %v", err)
 	}
 

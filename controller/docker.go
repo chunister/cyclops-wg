@@ -147,6 +147,21 @@ func portasDedicadas() []string {
 	return portas
 }
 
+// envDoBalanceador monta as variáveis de ambiente do container do
+// balanceador, incluindo o segredo interno que ele exige na API (8081).
+func envDoBalanceador(cfg Config) []string {
+	return []string{
+		"SOCKS_PORT=1080",
+		"API_PORT=8081",
+		"INTERNAL_TOKEN=" + cfg.InternalToken,
+		fmt.Sprintf("HEALTH_INTERVAL=%d", cfg.HealthInterval),
+		fmt.Sprintf("HEALTH_FAILS=%d", cfg.HealthFails),
+		fmt.Sprintf("HEALTH_TARGET=%s", cfg.HealthTarget),
+		fmt.Sprintf("DIAL_TIMEOUT=%d", cfg.DialTimeout),
+		fmt.Sprintf("CONN_HISTORY=%d", cfg.ConnHistory),
+	}
+}
+
 // CriaBalanceador sobe o balanceador na rede do projeto, publicando
 // SOCKS_PORT, API_PORT, e todo o range de portas dedicadas no host.
 func (d *Docker) CriaBalanceador(ctx context.Context) error {
@@ -165,16 +180,8 @@ func (d *Docker) CriaBalanceador(ctx context.Context) error {
 	}
 
 	cfg := &container.Config{
-		Image: d.cfg.BalancerImage,
-		Env: []string{
-			"SOCKS_PORT=1080",
-			"API_PORT=8081",
-			fmt.Sprintf("HEALTH_INTERVAL=%d", d.cfg.HealthInterval),
-			fmt.Sprintf("HEALTH_FAILS=%d", d.cfg.HealthFails),
-			fmt.Sprintf("HEALTH_TARGET=%s", d.cfg.HealthTarget),
-			fmt.Sprintf("DIAL_TIMEOUT=%d", d.cfg.DialTimeout),
-			fmt.Sprintf("CONN_HISTORY=%d", d.cfg.ConnHistory),
-		},
+		Image:        d.cfg.BalancerImage,
+		Env:          envDoBalanceador(d.cfg),
 		ExposedPorts: exposedPorts,
 	}
 	hostCfg := &container.HostConfig{
