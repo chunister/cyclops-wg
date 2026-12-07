@@ -153,14 +153,14 @@ Sempre no ar enquanto o balanceador estiver rodando, com ou sem o controlador. E
 
 ### `GET /status`
 
-Estado de cada gateway de cada pool, do ponto de vista do balanceador: token do pool, endereço interno, e se está saudável (não sabe IP de saída nem o rótulo do operador, isso só o controlador sabe).
+Estado de cada gateway de cada pool, do ponto de vista do balanceador: identificador curto do pool (`pool`, 8 caracteres derivados do token por SHA-256, nunca o token em si), endereço interno, e se está saudável (não sabe IP de saída nem o rótulo do operador, isso só o controlador sabe).
 
 ```bash
 curl -s http://127.0.0.1:8081/status
 ```
 
 ```json
-[{"token": "...", "addr": "172.19.0.2:1090", "healthy": true}]
+[{"pool": "a1b2c3d4", "addr": "172.19.0.2:1090", "healthy": true}]
 ```
 
 ### `GET /next?token=...`

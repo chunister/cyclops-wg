@@ -1,14 +1,24 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
 	"strings"
 )
 
+// idDoPool deriva um identificador curto e estável do token (8 caracteres
+// hexadecimais do SHA-256), pra distinguir pools em respostas da API sem
+// expor o token, que é a credencial do operador.
+func idDoPool(token string) string {
+	soma := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(soma[:])[:8]
+}
+
 type statusGateway struct {
-	Token   string `json:"token"`
+	Pool    string `json:"pool"` // idDoPool(token): nunca o token em si
 	Addr    string `json:"addr"`
 	Healthy bool   `json:"healthy"`
 }
@@ -18,12 +28,18 @@ type statusGateway struct {
 // controlador chama: PUT/DELETE /pools/{token} pra sincronizar ou liberar
 // o pool de um operador.
 func serveStatus(gerenciador *GerenciadorPools, historico *HistoricoConexoes, metricas *Metricas, endereco string) {
+	go http.ListenAndServe(endereco, novoMux(gerenciador, historico, metricas))
+}
+
+// novoMux monta as rotas da API do balanceador. Separado de serveStatus pra
+// poder ser testado com httptest, sem abrir uma porta de verdade.
+func novoMux(gerenciador *GerenciadorPools, historico *HistoricoConexoes, metricas *Metricas) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/status", func(w http.ResponseWriter, r *http.Request) {
 		var lista []statusGateway
 		for token, gateways := range gerenciador.Todos() {
 			for _, g := range gateways {
-				lista = append(lista, statusGateway{Token: token, Addr: g.Addr, Healthy: g.isHealthy()})
+				lista = append(lista, statusGateway{Pool: idDoPool(token), Addr: g.Addr, Healthy: g.isHealthy()})
 			}
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -99,5 +115,5 @@ func serveStatus(gerenciador *GerenciadorPools, historico *HistoricoConexoes, me
 			w.WriteHeader(http.StatusMethodNotAllowed)
 		}
 	})
-	go http.ListenAndServe(endereco, mux)
+	return mux
 }
