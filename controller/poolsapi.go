@@ -184,7 +184,7 @@ func (c *Controlador) registraRotasPools(mux *http.ServeMux, ctx context.Context
 	// Conexões recentes do próprio pool, com o IP de saída de cada uma:
 	// serve pra uma aplicação registrar em log por onde cada conexão saiu.
 	// Mostra só o que é do operador: nada do gateway interno nem de outros
-	// pools. A conexão própria se reconhece pela origem (ip:porta do socket).
+	// pools. A origem costuma ser o gateway da rede Docker (NAT + túnel), então não identifica o cliente: quem correlaciona usa horário e destino.
 	mux.HandleFunc("/pools/me/conexoes", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			w.WriteHeader(http.StatusMethodNotAllowed)

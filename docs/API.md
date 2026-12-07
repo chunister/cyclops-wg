@@ -74,14 +74,14 @@ curl -s http://127.0.0.1:9090/pools/me -H "Authorization: Bearer SEU_TOKEN"
 
 ### `GET /pools/me/conexoes`
 
-Conexões recentes do pool do token (até `CONN_HISTORY`, da mais nova para a mais velha), cada uma com o **IP de saída** pelo qual ela saiu. Serve para uma aplicação registrar em log por onde cada conexão foi: ela reconhece a sua pela `origem` (o `ip:porta` do socket local). O IP de saída é gravado no momento da conexão, então continua certo mesmo se o gateway for rotacionado depois.
+Conexões recentes do pool do token (até `CONN_HISTORY`, da mais nova para a mais velha), cada uma com o **IP de saída** pelo qual ela saiu. Serve para uma aplicação registrar em log por onde cada conexão foi: correlacione por horário (`quando`) e `destino`. A `origem` **não identifica o seu socket**: com o NAT do Docker e o túnel SSH no caminho, ela costuma aparecer como o gateway da rede Docker (por exemplo `172.18.0.1`) com uma porta que não é a do seu cliente. O IP de saída é gravado no momento da conexão, então continua certo mesmo se o gateway for rotacionado depois.
 
 ```bash
 curl -s http://127.0.0.1:9090/pools/me/conexoes -H "Authorization: Bearer SEU_TOKEN"
 ```
 
 ```json
-[{"quando": "2026-12-07T10:00:00Z", "origem": "10.0.0.5:51000", "destino": "alvo.test:443", "ip_saida": "203.0.113.9"}]
+[{"quando": "2026-12-07T10:00:00Z", "origem": "172.18.0.1:40814", "destino": "alvo.test:443", "ip_saida": "203.0.113.9"}]
 ```
 
 O operador só vê o que é dele: nada de outros pools, do gateway interno nem do token. `401` sem token de operador (o `ADMIN_TOKEN` não vale aqui), `404` se o token não tiver pool.
