@@ -7,3 +7,7 @@
 Dockerfile* text eol=lf
 *.png binary
 *.jpg binary
+
+# Swagger UI vendorizado (swagger-ui-dist, Apache-2.0): nao mostrar em diff, nao contar como codigo do projeto.
+controller/swagger/swagger-ui-bundle.js -diff linguist-vendored
+controller/swagger/swagger-ui.css -diff linguist-vendored

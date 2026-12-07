@@ -1,0 +1,666 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "cyclops-wg: API do controlador",
+    "version": "1.0.0",
+    "description": "API HTTP do controlador (porta `CONTROLLER_PORT`, padrão 9090, escuta em `CONTROLLER_BIND_IP`, padrão 127.0.0.1).\n\nExistem duas credenciais, ambas no cabeçalho `Authorization: Bearer <token>`: o **token de operador** (gerado com `scripts/add-token.sh`), que vale nas rotas do próprio pool, e o **`ADMIN_TOKEN`**, que vale só nas rotas de administração. Uma não substitui a outra.\n\nO token trafega em texto puro: acesse por túnel SSH ou VPN, nunca direto pela internet. Veja `docs/API.md`.\n\nA API do balanceador (porta 8081) é interna, só o controlador a chama, e por isso não está aqui."
+  },
+  "servers": [
+    {
+      "url": "/",
+      "description": "o próprio controlador que serviu esta página"
+    }
+  ],
+  "tags": [
+    {
+      "name": "Pool do operador",
+      "description": "Rotas do operador sobre o próprio pool"
+    },
+    {
+      "name": "Admin",
+      "description": "Visão e ação sobre todos os pools; exigem o ADMIN_TOKEN"
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "operador": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Token de operador (o mesmo usado como usuário SOCKS5)."
+      },
+      "admin": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "ADMIN_TOKEN configurado no .env do controlador."
+      }
+    },
+    "schemas": {
+      "Slot": {
+        "type": "object",
+        "properties": {
+          "Nome": {
+            "type": "string",
+            "example": "cyclops-gw-1"
+          },
+          "Servidor": {
+            "type": "string",
+            "example": "usa-kansas-city"
+          },
+          "IP": {
+            "type": "string",
+            "description": "IP interno do container na rede Docker",
+            "example": "172.19.0.2"
+          },
+          "IPSaida": {
+            "type": "string",
+            "description": "IP público pelo qual o gateway sai para a internet",
+            "example": "74.80.182.83"
+          },
+          "Papel": {
+            "type": "string",
+            "enum": [
+              "ativo",
+              "reserva"
+            ]
+          },
+          "Operador": {
+            "type": "string",
+            "description": "rótulo do operador dono do pool",
+            "example": "ana"
+          },
+          "Falhas": {
+            "type": "integer"
+          },
+          "PingMs": {
+            "type": "integer",
+            "description": "último round-trip do health check; 0 = nunca medido"
+          },
+          "UltimaTroca": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "DegradadoDesde": {
+            "type": "string",
+            "format": "date-time",
+            "description": "data zero (0001-01-01...) = não está degradado"
+          }
+        }
+      }
+    }
+  },
+  "paths": {
+    "/pools": {
+      "post": {
+        "tags": [
+          "Pool do operador"
+        ],
+        "summary": "Cria o pool do operador",
+        "security": [
+          {
+            "operador": []
+          }
+        ],
+        "description": "Cria o pool do token autenticado: `tamanho` gateways ativos (1 a 5) mais `SPARE_PER_POOL` reservas. Um token tem um pool só. Só responde depois que os túneis WireGuard subiram e passaram na primeira verificação, então demora alguns segundos.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "tamanho"
+                ],
+                "properties": {
+                  "tamanho": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 5,
+                    "example": 2
+                  }
+                }
+              },
+              "example": {
+                "tamanho": 2
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Pool criado. `proxy` é host:porta do SOCKS5 compartilhado (usuário = token).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "proxy": {
+                      "type": "string"
+                    },
+                    "ativos": {
+                      "type": "integer"
+                    },
+                    "reservas": {
+                      "type": "integer"
+                    }
+                  }
+                },
+                "example": {
+                  "proxy": "127.0.0.1:1080",
+                  "ativos": 2,
+                  "reservas": 2
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "corpo inválido, `tamanho` fora de 1 a 5, ou `porta_dedicada` pedida (removida)",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "token ausente ou desconhecido",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "este token já tem um pool, ou passaria do teto MAX_GATEWAYS",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "sem servidor livre no catálogo agora",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/pools/me": {
+      "get": {
+        "tags": [
+          "Pool do operador"
+        ],
+        "summary": "Estado do próprio pool",
+        "security": [
+          {
+            "operador": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Slots do pool do token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Slot"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "token ausente ou desconhecido",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "este token não tem pool",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Pool do operador"
+        ],
+        "summary": "Libera o próprio pool",
+        "security": [
+          {
+            "operador": []
+          }
+        ],
+        "description": "Derruba os containers do pool, apaga o histórico de conexões dele e devolve a vaga no teto MAX_GATEWAYS.",
+        "responses": {
+          "204": {
+            "description": "Pool liberado"
+          },
+          "401": {
+            "description": "token ausente ou desconhecido",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "este token não tem pool",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/pools/me/conexoes": {
+      "get": {
+        "tags": [
+          "Pool do operador"
+        ],
+        "summary": "Conexões recentes do próprio pool, com o IP de saída",
+        "security": [
+          {
+            "operador": []
+          }
+        ],
+        "description": "Até `CONN_HISTORY` conexões, da mais nova para a mais velha. O `ip_saida` é gravado no momento da conexão e continua certo mesmo se o gateway for rotacionado depois. A `origem` costuma ser o gateway da rede Docker (NAT + túnel SSH) e não identifica o cliente: correlacione por `quando` e `destino`.",
+        "responses": {
+          "200": {
+            "description": "Lista de conexões",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "quando": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "origem": {
+                        "type": "string"
+                      },
+                      "destino": {
+                        "type": "string"
+                      },
+                      "ip_saida": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                },
+                "example": [
+                  {
+                    "quando": "2026-12-07T22:07:11Z",
+                    "origem": "172.18.0.1:40814",
+                    "destino": "ifconfig.me:443",
+                    "ip_saida": "212.102.54.133"
+                  }
+                ]
+              }
+            }
+          },
+          "401": {
+            "description": "token ausente, desconhecido, ou ADMIN_TOKEN (não vale aqui)",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "este token não tem pool",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "balanceador indisponível",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/pools/me/throughput": {
+      "get": {
+        "tags": [
+          "Pool do operador"
+        ],
+        "summary": "Bytes enviados e recebidos pelo próprio pool",
+        "security": [
+          {
+            "operador": []
+          }
+        ],
+        "description": "Totais desde que o pool foi criado. Para virar taxa, compare duas leituras com um intervalo conhecido.",
+        "responses": {
+          "200": {
+            "description": "Totais em bytes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "upload_bytes": {
+                      "type": "integer",
+                      "format": "int64"
+                    },
+                    "download_bytes": {
+                      "type": "integer",
+                      "format": "int64"
+                    }
+                  }
+                },
+                "example": {
+                  "upload_bytes": 11262,
+                  "download_bytes": 40466
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "token ausente ou desconhecido",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "este token não tem pool",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "balanceador indisponível",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/pools/me/rotate": {
+      "post": {
+        "tags": [
+          "Pool do operador"
+        ],
+        "summary": "Troca o servidor de todos os gateways do próprio pool",
+        "security": [
+          {
+            "operador": []
+          }
+        ],
+        "description": "Rotação completa, só do pool do token, sem afetar outros operadores. Assíncrona: responde antes de terminar.",
+        "responses": {
+          "202": {
+            "description": "Rotação disparada"
+          },
+          "401": {
+            "description": "token ausente ou desconhecido",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/next": {
+      "get": {
+        "tags": [
+          "Pool do operador"
+        ],
+        "summary": "Prevê o gateway e o IP de saída da próxima conexão do próprio pool",
+        "security": [
+          {
+            "operador": []
+          }
+        ],
+        "description": "Só espia, não consome a vez do round-robin. Só é confiável com um cliente de cada vez usando o pool: se outra conexão do mesmo token entrar entre esta chamada e a sua requisição, é ela que consome a vez.",
+        "responses": {
+          "200": {
+            "description": "Próximo gateway",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "gateway": {
+                      "type": "string"
+                    },
+                    "ip_saida": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "example": {
+                  "gateway": "cyclops-gw-4",
+                  "ip_saida": "185.153.151.137"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "token ausente ou desconhecido",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "nenhum gateway saudável no pool agora",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/status": {
+      "get": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Gateways de todos os pools",
+        "security": [
+          {
+            "admin": []
+          }
+        ],
+        "description": "Lista completa, ativos e reservas, de **todos** os pools, com o rótulo do operador de cada slot.",
+        "responses": {
+          "200": {
+            "description": "Slots de todos os pools",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Slot"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "ADMIN_TOKEN ausente ou inválido (o token de operador não vale aqui)",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "sem ADMIN_TOKEN configurado, o endpoint fica desabilitado",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/status/ips": {
+      "get": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "IPs de saída dos gateways ativos de todos os pools",
+        "security": [
+          {
+            "admin": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Lista de IPs",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "example": [
+                  "74.80.182.83",
+                  "79.127.185.5"
+                ]
+              }
+            }
+          },
+          "401": {
+            "description": "ADMIN_TOKEN ausente ou inválido",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "sem ADMIN_TOKEN configurado, o endpoint fica desabilitado",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/rotate": {
+      "post": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Rotaciona todos os gateways de todos os pools",
+        "security": [
+          {
+            "admin": []
+          }
+        ],
+        "description": "**Atenção:** age na hora, sem confirmação, em todos os operadores ao mesmo tempo. Assíncrona. Um operador que só queira trocar os próprios IPs usa `POST /pools/me/rotate`.",
+        "responses": {
+          "202": {
+            "description": "Rotação disparada"
+          },
+          "401": {
+            "description": "ADMIN_TOKEN ausente ou inválido",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "sem ADMIN_TOKEN configurado, o endpoint fica desabilitado",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "já havia uma rotação em andamento"
+          }
+        }
+      }
+    }
+  }
+}

@@ -8,6 +8,8 @@ Duas APIs HTTP separadas, uma por processo, e três credenciais diferentes:
 | **`ADMIN_TOKEN`** | O admin | `GET /status`, `GET /status/ips` e `POST /rotate` do controlador |
 | **Segredo interno** (`X-Internal-Token`) | O controlador, ao falar com o balanceador | Toda a API do balanceador (porta `8081`) |
 
+**Swagger:** o controlador serve a documentação interativa da sua API em `/docs/` (por exemplo `http://127.0.0.1:9090/docs/`, pelo mesmo túnel). Ela é embutida no binário, não usa CDN e abre sem credencial; para o "Try it out" funcionar, clique em "Authorize" e cole o token de operador ou o `ADMIN_TOKEN` (o token digitado não é gravado no navegador). A especificação está em `controller/swagger/openapi.json`, e um teste falha se ela ficar fora de sincronia com as rotas do controlador. A API do balanceador (`8081`) é interna e não aparece lá.
+
 Por padrão tudo escuta só em `127.0.0.1`: o acesso previsto é por túnel SSH ou VPN (veja "Como o operador chega até a VM" e "Segurança" no fim).
 
 ## Pools e tokens
