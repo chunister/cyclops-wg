@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"io"
@@ -22,6 +23,29 @@ func (c *Controlador) autentica(r *http.Request) (token, operador string, ok boo
 	token = strings.TrimPrefix(cabecalho, prefixo)
 	operador, ok = c.tokens.Operador(token)
 	return token, operador, ok
+}
+
+// exigeAdmin protege os endpoints que enxergam ou mexem em todos os pools
+// (GET /status, GET /status/ips, POST /rotate). Eles são do admin, que usa
+// ADMIN_TOKEN: o token de um operador não vale aqui, senão um operador veria
+// o servidor e o IP de saída dos outros, ou rotacionaria o pool alheio.
+// Sem ADMIN_TOKEN configurado os endpoints ficam desligados (403), e não
+// abertos. A comparação é em tempo constante.
+func (c *Controlador) exigeAdmin(proximo http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if c.cfg.AdminToken == "" {
+			http.Error(w, "endpoint de admin desabilitado: defina ADMIN_TOKEN", http.StatusForbidden)
+			return
+		}
+		cabecalho := r.Header.Get("Authorization")
+		const prefixo = "Bearer "
+		if !strings.HasPrefix(cabecalho, prefixo) ||
+			subtle.ConstantTimeCompare([]byte(strings.TrimPrefix(cabecalho, prefixo)), []byte(c.cfg.AdminToken)) != 1 {
+			http.Error(w, "token de admin inválido ou ausente", http.StatusUnauthorized)
+			return
+		}
+		proximo(w, r)
+	}
 }
 
 // hostDaRequisicao devolve só o host (sem porta) usado pelo cliente para

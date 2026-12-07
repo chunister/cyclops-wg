@@ -54,6 +54,9 @@ func main() {
 		log.Fatal(T("err_wg_key_required"))
 	}
 
+	if cfg.AdminToken == "" {
+		log.Print(T("log_admin_disabled"))
+	}
 	if cfg.InternalToken == "" {
 		segredo, err := geraSegredoInterno()
 		if err != nil {
@@ -289,18 +292,36 @@ func (c *Controlador) gatewayPeloIPInterno(host string) (nome, ipSaida string, o
 }
 
 func (c *Controlador) serveStatus(ctx context.Context) {
+	mux := c.novoMux(ctx)
+	for _, endereco := range enderecosDeEscuta(c.cfg.ControllerBindIP, c.cfg.ControllerPort) {
+		go func(endereco string) {
+			if err := http.ListenAndServe(endereco, mux); err != nil {
+				log.Print(T("log_status_server_error", err))
+			}
+		}(endereco)
+		log.Print(T("log_status_server_listening", endereco))
+	}
+}
+
+// novoMux monta as rotas da API do controlador. Separado de serveStatus pra
+// poder ser testado com httptest, sem abrir uma porta de verdade.
+//
+// Dois tipos de credencial: o token de OPERADOR (Bearer, de tokens.json) vale
+// nas rotas do próprio pool (/pools*, /next); o token de ADMIN (ADMIN_TOKEN)
+// vale nas rotas que enxergam ou mexem em todos os pools.
+func (c *Controlador) novoMux(ctx context.Context) *http.ServeMux {
 	mux := http.NewServeMux()
-	mux.HandleFunc("/status", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/status", c.exigeAdmin(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(c.CopiaSlots())
-	})
+	}))
 
 	// Só os IPs de saída dos gateways ativos agora, de todos os pools, pra
 	// quem quer essa lista sem filtrar o JSON completo de /status na mão.
-	mux.HandleFunc("/status/ips", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/status/ips", c.exigeAdmin(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(c.enderecosSaidaAtivos())
-	})
+	}))
 
 	// Qual gateway (e IP de saída) do PRÓPRIO pool do token atenderia a
 	// próxima conexão, sem consumir essa vez do round-robin. Precisa de
@@ -337,7 +358,7 @@ func (c *Controlador) serveStatus(ctx context.Context) {
 	// servidor de todos os gateways de todos os pools de uma vez),
 	// assíncrona: responde antes da rotação terminar, já que ela pode
 	// levar bem mais que um request HTTP costuma esperar.
-	mux.HandleFunc("/rotate", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/rotate", c.exigeAdmin(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			w.WriteHeader(http.StatusMethodNotAllowed)
 			return
@@ -348,16 +369,8 @@ func (c *Controlador) serveStatus(ctx context.Context) {
 		}
 		go c.rotacionaTodos(ctx)
 		w.WriteHeader(http.StatusAccepted)
-	})
+	}))
 
 	c.registraRotasPools(mux, ctx)
-
-	for _, endereco := range enderecosDeEscuta(c.cfg.ControllerBindIP, c.cfg.ControllerPort) {
-		go func(endereco string) {
-			if err := http.ListenAndServe(endereco, mux); err != nil {
-				log.Print(T("log_status_server_error", err))
-			}
-		}(endereco)
-		log.Print(T("log_status_server_listening", endereco))
-	}
+	return mux
 }
