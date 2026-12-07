@@ -679,6 +679,247 @@
           }
         }
       }
+    },
+    "/admin/tokens": {
+      "get": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Lista os tokens de operador, sem os valores",
+        "security": [
+          {
+            "admin": []
+          }
+        ],
+        "description": "Mostra o rótulo do operador, um `id` derivado do token (SHA-256, não permite recuperá-lo) e se o operador tem um pool agora. **O valor do token nunca aparece aqui.**",
+        "responses": {
+          "200": {
+            "description": "Tokens existentes, por operador",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "operador": {
+                        "type": "string"
+                      },
+                      "pool": {
+                        "type": "boolean"
+                      }
+                    }
+                  }
+                },
+                "example": [
+                  {
+                    "id": "9ef16f76074836ee",
+                    "operador": "ana",
+                    "pool": true
+                  }
+                ]
+              }
+            }
+          },
+          "401": {
+            "description": "ADMIN_TOKEN ausente ou inválido (o token de operador não vale aqui)",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "sem ADMIN_TOKEN configurado, o endpoint fica desabilitado",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Cria um token de operador",
+        "security": [
+          {
+            "admin": []
+          }
+        ],
+        "description": "Gera um token novo (48 caracteres hex) e o grava no `tokens.json`. **O valor do token só aparece nesta resposta**: copie e entregue ao operador por um canal seguro, porque não há como consultá-lo depois (só revogar e criar outro). Vale na hora, sem reiniciar nada.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "operador"
+                ],
+                "properties": {
+                  "operador": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64,
+                    "description": "rótulo do operador, único"
+                  }
+                }
+              },
+              "example": {
+                "operador": "ana"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Token criado",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "operador": {
+                      "type": "string"
+                    },
+                    "token": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "example": {
+                  "id": "9ef16f76074836ee",
+                  "operador": "ana",
+                  "token": "f936a0fa9f3ba34b5d75de22023bcb93da4ad299be07747f"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "corpo inválido, ou rótulo vazio, com mais de 64 caracteres ou com caractere de controle",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "ADMIN_TOKEN ausente ou inválido (o token de operador não vale aqui)",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "sem ADMIN_TOKEN configurado, o endpoint fica desabilitado",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "já existe um token com esse rótulo",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "falha ao gravar o tokens.json (por exemplo, arquivo corrompido: nada é sobrescrito)",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/tokens/{id}": {
+      "delete": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Revoga um token de operador",
+        "security": [
+          {
+            "admin": []
+          }
+        ],
+        "description": "Apaga o token (ele deixa de autenticar na API) e **derruba o pool do operador**, se houver, o que também fecha o acesso pelo proxy SOCKS5. Age na hora, sem confirmação.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "o `id` que `GET /admin/tokens` devolve"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Token revogado e pool liberado"
+          },
+          "401": {
+            "description": "ADMIN_TOKEN ausente ou inválido (o token de operador não vale aqui)",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "sem ADMIN_TOKEN configurado, o endpoint fica desabilitado",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "não existe token com esse id",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   }
 }

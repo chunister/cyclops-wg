@@ -189,6 +189,27 @@ curl -s http://127.0.0.1:9090/status/ips -H "Authorization: Bearer SEU_ADMIN_TOK
 ["74.80.182.83", "79.127.185.5", "217.9.250.102"]
 ```
 
+### `GET /admin/tokens`, `POST /admin/tokens` e `DELETE /admin/tokens/{id}`
+
+Gestão dos tokens de operador pelo admin (`ADMIN_TOKEN`), o mesmo que o `scripts/add-token.sh` faz, agora por API. O token de operador não vale aqui, e sem `ADMIN_TOKEN` configurado as três rotas respondem `403`.
+
+```bash
+# Cria o token do operador "ana": o valor só aparece nesta resposta
+curl -s -X POST http://127.0.0.1:9090/admin/tokens -H "Authorization: Bearer SEU_ADMIN_TOKEN" -d '{"operador": "ana"}'
+# {"id":"9ef16f76074836ee","operador":"ana","token":"f936a0fa..."}
+
+# Lista (sem os valores dos tokens) e mostra quem tem pool agora
+curl -s http://127.0.0.1:9090/admin/tokens -H "Authorization: Bearer SEU_ADMIN_TOKEN"
+
+# Revoga pelo id: o token deixa de valer e o pool do operador é derrubado
+curl -s -X DELETE http://127.0.0.1:9090/admin/tokens/9ef16f76074836ee -H "Authorization: Bearer SEU_ADMIN_TOKEN"
+```
+
+- O `id` é derivado do token por SHA-256 e não permite recuperá-lo; os 8 primeiros caracteres são o identificador de pool que o balanceador mostra.
+- O rótulo é único (1 a 64 caracteres, sem quebra de linha): repetido dá `409`.
+- A revogação age na hora e sem confirmação: apaga o token e libera o pool do operador, o que fecha também o acesso pelo proxy.
+- A gravação é atômica e relê o arquivo a cada vez, então tokens criados pelo `add-token.sh` não se perdem. Se o `tokens.json` estiver corrompido, a API recusa gravar (`500`) em vez de sobrescrevê-lo.
+
 ### `GET /next`
 
 Prevê qual gateway (e IP de saída), **dentro do pool do token autenticado**, vai atender a próxima conexão feita por esse pool, sem consumir essa vez do round-robin (é só uma espiada, não afeta a escolha de ninguém).

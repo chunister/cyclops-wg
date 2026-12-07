@@ -100,7 +100,7 @@ func TestEspecificacaoBateComAsRotasDoControlador(t *testing.T) {
 
 	re := regexp.MustCompile(`mux\.HandleFunc\("([^"]+)"`)
 	registradas := map[string]bool{}
-	for _, arq := range []string{"main.go", "poolsapi.go"} {
+	for _, arq := range []string{"main.go", "poolsapi.go", "tokensapi.go"} {
 		src, err := os.ReadFile(arq)
 		if err != nil {
 			t.Fatal(err)
@@ -110,12 +110,12 @@ func TestEspecificacaoBateComAsRotasDoControlador(t *testing.T) {
 		}
 	}
 	for rota := range registradas {
-		if _, ok := e.Paths[rota]; !ok {
+		if !temNaEspecificacao(e, rota) {
 			t.Errorf("a rota %s existe no controlador mas não está no openapi.json", rota)
 		}
 	}
 	for rota := range e.Paths {
-		if !registradas[rota] {
+		if !registradas[prefixoDaRota(rota)] {
 			t.Errorf("a rota %s está no openapi.json mas não existe no controlador", rota)
 		}
 	}
@@ -124,10 +124,28 @@ func TestEspecificacaoBateComAsRotasDoControlador(t *testing.T) {
 	srv := novoControladorComPool(t, bal.URL)
 	for rota, metodos := range e.Paths {
 		for metodo := range metodos {
-			status, _, _ := pegaSemCredencial(t, strings.ToUpper(metodo), srv.URL+rota)
+			status, _, _ := pegaSemCredencial(t, strings.ToUpper(metodo), srv.URL+strings.ReplaceAll(rota, "{id}", "x"))
 			if status == http.StatusNotFound || status == http.StatusMethodNotAllowed {
 				t.Errorf("%s %s está documentado mas o controlador respondeu %d", strings.ToUpper(metodo), rota, status)
 			}
 		}
 	}
+}
+
+// prefixoDaRota converte um caminho com parâmetro da especificação
+// ("/admin/tokens/{id}") no padrão registrado no mux ("/admin/tokens/").
+func prefixoDaRota(rota string) string {
+	if i := strings.Index(rota, "{"); i >= 0 {
+		return rota[:i]
+	}
+	return rota
+}
+
+func temNaEspecificacao(e especificacao, registrada string) bool {
+	for rota := range e.Paths {
+		if prefixoDaRota(rota) == registrada {
+			return true
+		}
+	}
+	return false
 }
