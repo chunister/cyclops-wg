@@ -208,6 +208,7 @@ curl -s -X DELETE http://127.0.0.1:9090/admin/tokens/9ef16f76074836ee -H "Author
 - O `id` é derivado do token por SHA-256 e não permite recuperá-lo; os 8 primeiros caracteres são o identificador de pool que o balanceador mostra.
 - O rótulo é único (1 a 64 caracteres, sem quebra de linha): repetido dá `409`.
 - A revogação age na hora e sem confirmação: apaga o token e libera o pool do operador, o que fecha também o acesso pelo proxy.
+- **Página de administração:** `http://127.0.0.1:9090/admin/` (pelo túnel). Mostra a lista de tokens e permite criar e revogar. Cole o `ADMIN_TOKEN` para entrar: ele fica só na memória da aba (nada é gravado no navegador) e some ao recarregar ou clicar em "Sair". O token criado aparece uma única vez, com os comandos prontos para o operador. A revogação pede um segundo clique de confirmação. A página sai com CSP fechada (sem script inline, sem recurso externo, sem poder ser embutida em outro site) e sem cache, e todo dado entra por `textContent`, nunca como HTML.
 - A gravação é atômica e relê o arquivo a cada vez, então tokens criados pelo `add-token.sh` não se perdem. Se o `tokens.json` estiver corrompido, a API recusa gravar (`500`) em vez de sobrescrevê-lo.
 
 ### `GET /next`

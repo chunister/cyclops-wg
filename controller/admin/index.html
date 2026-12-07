@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>cyclops-wg: administração</title>
+  <link rel="stylesheet" href="admin.css">
+</head>
+<body>
+  <header>
+    <h1>cyclops-wg <span>administração</span></h1>
+    <button id="sair" type="button" hidden>Sair</button>
+  </header>
+
+  <main>
+    <section id="entrada">
+      <h2>Entrar</h2>
+      <p>Cole o <code>ADMIN_TOKEN</code> do controlador. Ele fica só na memória desta aba: não é gravado no navegador e some ao fechar ou recarregar a página.</p>
+      <form id="form-entrada" autocomplete="off">
+        <label for="admin-token">ADMIN_TOKEN</label>
+        <input id="admin-token" type="password" autocomplete="off" spellcheck="false" required>
+        <button type="submit">Entrar</button>
+      </form>
+    </section>
+
+    <section id="painel" hidden>
+      <h2>Criar token de operador</h2>
+      <form id="form-novo" autocomplete="off">
+        <label for="operador">Rótulo do operador (único, até 64 caracteres)</label>
+        <input id="operador" type="text" maxlength="64" autocomplete="off" required>
+        <button type="submit">Criar token</button>
+      </form>
+
+      <div id="criado" class="aviso" hidden>
+        <h3>Token criado para <span id="criado-operador"></span></h3>
+        <p><strong>Esta é a única vez que o token aparece.</strong> Copie agora e entregue ao operador por um canal seguro. Depois só é possível revogar e criar outro.</p>
+        <pre id="criado-token"></pre>
+        <button id="copiar" type="button">Copiar token</button>
+        <h4>Como o operador usa (pelo túnel SSH ou VPN dele)</h4>
+        <pre id="criado-passos"></pre>
+        <button id="fechar-criado" type="button">Já copiei, fechar</button>
+      </div>
+
+      <h2>Tokens</h2>
+      <table id="tabela">
+        <thead><tr><th>Operador</th><th>ID</th><th>Pool</th><th></th></tr></thead>
+        <tbody id="lista"></tbody>
+      </table>
+      <p id="vazio" hidden>Nenhum token ainda.</p>
+    </section>
+
+    <p id="mensagem" role="status" aria-live="polite"></p>
+  </main>
+
+  <script src="admin.js"></script>
+</body>
+</html>
