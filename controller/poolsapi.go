@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"time"
 )
 
 // autentica lê "Authorization: Bearer <token>" e valida o token contra o
@@ -23,6 +24,34 @@ func (c *Controlador) autentica(r *http.Request) (token, operador string, ok boo
 	token = strings.TrimPrefix(cabecalho, prefixo)
 	operador, ok = c.tokens.Operador(token)
 	return token, operador, ok
+}
+
+// conexaoDoOperador é o que o operador enxerga de cada conexão do pool dele:
+// sem o identificador do pool, sem o endereço interno do gateway, sem token.
+type conexaoDoOperador struct {
+	Quando  time.Time `json:"quando"`
+	Origem  string    `json:"origem"`
+	Destino string    `json:"destino"`
+	IPSaida string    `json:"ip_saida"`
+}
+
+// tokenComPool autentica o operador e confirma que ele tem pool. Já responde
+// 401 (token inválido ou ausente) ou 404 (token válido, sem pool); só
+// devolve ok=true quando o handler pode seguir.
+func (c *Controlador) tokenComPool(w http.ResponseWriter, r *http.Request) (string, bool) {
+	token, _, ok := c.autentica(r)
+	if !ok {
+		http.Error(w, "token inválido ou ausente", http.StatusUnauthorized)
+		return "", false
+	}
+	c.mu.Lock()
+	_, existe := c.pools[token]
+	c.mu.Unlock()
+	if !existe {
+		http.Error(w, "nenhum pool para este token", http.StatusNotFound)
+		return "", false
+	}
+	return token, true
 }
 
 // exigeAdmin protege os endpoints que enxergam ou mexem em todos os pools
@@ -150,6 +179,54 @@ func (c *Controlador) registraRotasPools(mux *http.ServeMux, ctx context.Context
 		default:
 			w.WriteHeader(http.StatusMethodNotAllowed)
 		}
+	})
+
+	// Conexões recentes do próprio pool, com o IP de saída de cada uma:
+	// serve pra uma aplicação registrar em log por onde cada conexão saiu.
+	// Mostra só o que é do operador: nada do gateway interno nem de outros
+	// pools. A conexão própria se reconhece pela origem (ip:porta do socket).
+	mux.HandleFunc("/pools/me/conexoes", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		token, ok := c.tokenComPool(w, r)
+		if !ok {
+			return
+		}
+		conexoes, err := ConexoesDoPool(c.cfg.BalancerAddr, token, c.cfg.InternalToken)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusServiceUnavailable)
+			return
+		}
+		saida := make([]conexaoDoOperador, 0, len(conexoes))
+		for _, cx := range conexoes {
+			saida = append(saida, conexaoDoOperador{Quando: cx.Quando, Origem: cx.Origem, Destino: cx.Destino, IPSaida: cx.IPSaida})
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(saida)
+	})
+
+	// Bytes enviados e recebidos só pelo pool do operador, desde que ele foi criado.
+	mux.HandleFunc("/pools/me/throughput", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		token, ok := c.tokenComPool(w, r)
+		if !ok {
+			return
+		}
+		upload, download, err := ThroughputDoPool(c.cfg.BalancerAddr, token, c.cfg.InternalToken)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(struct {
+			UploadBytes   int64 `json:"upload_bytes"`
+			DownloadBytes int64 `json:"download_bytes"`
+		}{upload, download})
 	})
 
 	mux.HandleFunc("/pools/me/rotate", func(w http.ResponseWriter, r *http.Request) {

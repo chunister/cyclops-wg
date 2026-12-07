@@ -142,12 +142,15 @@ func (c *Controlador) CriaPool(ctx context.Context, token, operador string, tama
 // deste pool.
 func (c *Controlador) publicaPool(token string, pool *PoolOperador) error {
 	var enderecos []string
+	ipsSaida := map[string]string{}
 	for _, s := range pool.Slots {
 		if s.Papel == papelAtivo && s.IP != "" {
-			enderecos = append(enderecos, s.IP+":1090")
+			endereco := s.IP + ":1090"
+			enderecos = append(enderecos, endereco)
+			ipsSaida[endereco] = s.IPSaida
 		}
 	}
-	return SincronizaPoolBalanceador(c.cfg.BalancerAddr, token, enderecos, c.cfg.InternalToken)
+	return SincronizaPoolBalanceador(c.cfg.BalancerAddr, token, enderecos, ipsSaida, c.cfg.InternalToken)
 }
 
 // RemovePool libera o pool do token: remove os containers, e tira o pool

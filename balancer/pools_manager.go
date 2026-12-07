@@ -56,16 +56,21 @@ func (g *GerenciadorPools) Todos() map[string][]*Gateway {
 }
 
 // Sincroniza cria o pool do token se ainda não existir e atualiza sua
-// lista de gateways. Chamado pelo controlador via PUT /pools/{token}, tanto
-// na criação do pool quanto em toda promoção/rotação depois.
-func (g *GerenciadorPools) Sincroniza(token string, enderecos []string) {
+// lista de gateways e o IP de saída de cada um (ipsSaida pode ser nil).
+// Chamado pelo controlador via PUT /pools/{token}, tanto na criação do pool
+// quanto em toda promoção/rotação depois.
+func (g *GerenciadorPools) Sincroniza(token string, enderecos []string, ipsSaida map[string]string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if po, existe := g.pools[token]; existe {
+	po, existe := g.pools[token]
+	if existe {
 		po.Pool.DefineGateways(enderecos)
-		return
+	} else {
+		po = &PoolOperador{Pool: NovoPool(enderecos)}
+		po.Pool.id = idDoPool(token)
+		g.pools[token] = po
 	}
-	g.pools[token] = &PoolOperador{Pool: NovoPool(enderecos)}
+	po.Pool.DefineIPsSaida(ipsSaida)
 }
 
 // Remove tira o pool do token da rotação, chamado quando o controlador

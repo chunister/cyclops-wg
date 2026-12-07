@@ -1,6 +1,9 @@
 package main
 
-import "sync"
+import (
+	"sync"
+	"sync/atomic"
+)
 
 // Gateway é um upstream SOCKS5: um gateway WireGuard do cyclops-wg.
 type Gateway struct {
@@ -40,6 +43,40 @@ type Pool struct {
 	mu       sync.Mutex
 	gateways []*Gateway
 	proximo  int
+
+	id       string            // idDoPool(token), pra registrar de qual pool é cada conexão
+	ipsSaida map[string]string // endereço do gateway -> IP de saída, informado pelo controlador
+
+	// Totais de bytes só deste pool, pro operador ver o tráfego dele.
+	bytesUpload   atomic.Int64
+	bytesDownload atomic.Int64
+}
+
+// DefineIPsSaida troca o mapa endereço do gateway -> IP de saída. O
+// controlador manda isso junto com a lista de gateways; o balanceador só o
+// grava em cada conexão no momento em que ela acontece.
+func (p *Pool) DefineIPsSaida(ips map[string]string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	copia := make(map[string]string, len(ips))
+	for addr, ip := range ips {
+		copia[addr] = ip
+	}
+	p.ipsSaida = copia
+}
+
+// IPSaidaDe devolve o IP de saída do gateway de endereço addr, ou "" se o
+// controlador não informou.
+func (p *Pool) IPSaidaDe(addr string) string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.ipsSaida[addr]
+}
+
+// Totais devolve os bytes enviados (upload) e recebidos (download) por este
+// pool desde que ele foi criado.
+func (p *Pool) Totais() (upload, download int64) {
+	return p.bytesUpload.Load(), p.bytesDownload.Load()
 }
 
 func NovoPool(enderecos []string) *Pool {

@@ -78,11 +78,11 @@ func atendeComPool(conexao net.Conn, pool *Pool, timeoutConexao time.Duration, h
 	}
 
 	if historico != nil {
-		historico.Registra(conexao.RemoteAddr().String(), destino, gw.Addr)
+		historico.Registra(pool.id, conexao.RemoteAddr().String(), destino, gw.Addr, pool.IPSaidaDe(gw.Addr))
 	}
 
 	conexao.SetDeadline(time.Time{})
-	repassa(conexao, upstream, metricas)
+	repassa(conexao, upstream, metricas, pool)
 }
 
 // saudacaoComToken faz a negociação de método do SOCKS5 exigindo
@@ -208,25 +208,29 @@ func responde(c net.Conn, codigo byte) error {
 // pra medir a taxa de transferência em tempo real (não só o total quando a
 // conexão fecha, já que algumas ficam abertas por minutos).
 type escritorContador struct {
-	dst      io.Writer
-	contador *atomic.Int64
+	dst        io.Writer
+	contadores []*atomic.Int64
 }
 
 func (w *escritorContador) Write(p []byte) (int, error) {
 	n, err := w.dst.Write(p)
 	if n > 0 {
-		w.contador.Add(int64(n))
+		for _, c := range w.contadores {
+			c.Add(int64(n))
+		}
 	}
 	return n, err
 }
 
-func repassa(cliente, upstream net.Conn, metricas *Metricas) {
+// repassa copia os bytes nos dois sentidos, somando cada um no total global
+// (metricas) e no do pool dono da conexão.
+func repassa(cliente, upstream net.Conn, metricas *Metricas, pool *Pool) {
 	feito := make(chan struct{}, 2)
-	copia := func(dst io.Writer, src io.Reader, contador *atomic.Int64) {
-		io.Copy(&escritorContador{dst: dst, contador: contador}, src)
+	copia := func(dst io.Writer, src io.Reader, contadores ...*atomic.Int64) {
+		io.Copy(&escritorContador{dst: dst, contadores: contadores}, src)
 		feito <- struct{}{}
 	}
-	go copia(cliente, upstream, &metricas.bytesDownload) // destino -> gateway -> cliente
-	go copia(upstream, cliente, &metricas.bytesUpload)   // cliente -> gateway -> destino
+	go copia(cliente, upstream, &metricas.bytesDownload, &pool.bytesDownload) // destino -> gateway -> cliente
+	go copia(upstream, cliente, &metricas.bytesUpload, &pool.bytesUpload)     // cliente -> gateway -> destino
 	<-feito
 }

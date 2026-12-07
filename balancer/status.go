@@ -100,14 +100,30 @@ func novoMux(gerenciador *GerenciadorPools, historico *HistoricoConexoes, metric
 			Addr string `json:"addr"`
 		}{gw.Addr})
 	})
+	// Sem ?token=, as conexões de todos os pools (admin/dashboard). Com
+	// ?token=, só as do pool daquele token: é como o controlador mostra a
+	// cada operador apenas o que é dele.
 	mux.HandleFunc("/conexoes", func(w http.ResponseWriter, r *http.Request) {
+		conexoes := historico.Recentes()
+		if token := r.URL.Query().Get("token"); token != "" {
+			conexoes = historico.RecentesDoPool(idDoPool(token))
+		}
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(historico.Recentes())
+		json.NewEncoder(w).Encode(conexoes)
 	})
 	// Totais acumulados de bytes trafegados pelo proxy. Quem lê compara duas
 	// chamadas no tempo pra chegar numa taxa (bytes/s), como o dashboard faz.
+	// Com ?token=, os totais só do pool daquele token (404 se não existir).
 	mux.HandleFunc("/throughput", func(w http.ResponseWriter, r *http.Request) {
 		upload, download := metricas.Totais()
+		if token := r.URL.Query().Get("token"); token != "" {
+			pool := gerenciador.Pool(token)
+			if pool == nil {
+				http.Error(w, "pool não encontrado para este token", http.StatusNotFound)
+				return
+			}
+			upload, download = pool.Totais()
+		}
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(struct {
 			UploadBytes   int64 `json:"upload_bytes"`
@@ -132,16 +148,18 @@ func novoMux(gerenciador *GerenciadorPools, historico *HistoricoConexoes, metric
 			// Um campo "porta" enviado por um controlador antigo é ignorado: a
 			// porta dedicada foi removida.
 			var pedido struct {
-				Enderecos []string `json:"enderecos"`
+				Enderecos []string          `json:"enderecos"`
+				IPsSaida  map[string]string `json:"ips_saida"` // endereço do gateway -> IP de saída (opcional)
 			}
 			if err := json.Unmarshal(corpo, &pedido); err != nil {
 				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
-			gerenciador.Sincroniza(token, pedido.Enderecos)
+			gerenciador.Sincroniza(token, pedido.Enderecos, pedido.IPsSaida)
 			w.WriteHeader(http.StatusNoContent)
 		case http.MethodDelete:
 			gerenciador.Remove(token)
+			historico.Esquece(idDoPool(token))
 			w.WriteHeader(http.StatusNoContent)
 		default:
 			w.WriteHeader(http.StatusMethodNotAllowed)

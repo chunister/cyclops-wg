@@ -31,7 +31,7 @@ func main() {
 	// sem precisar de uma chamada HTTP separada.
 	if bootstrapToken := env("BOOTSTRAP_TOKEN", ""); bootstrapToken != "" {
 		if enderecos := dividePorVirgula(env("GATEWAYS", "")); len(enderecos) > 0 {
-			gerenciador.Sincroniza(bootstrapToken, enderecos)
+			gerenciador.Sincroniza(bootstrapToken, enderecos, nil)
 		}
 	}
 

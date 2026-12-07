@@ -15,9 +15,11 @@ import (
 // mostrar no dashboard, de onde veio o cliente e por qual gateway ele saiu.
 type Conexao struct {
 	Quando  time.Time `json:"quando"`
+	Pool    string    `json:"pool"`
 	Origem  string    `json:"origem"`
 	Destino string    `json:"destino"`
 	Gateway string    `json:"gateway"`
+	IPSaida string    `json:"ip_saida"`
 }
 
 // cabecalhoSegredo é o cabeçalho com que o controlador prova ao balanceador
@@ -64,9 +66,20 @@ func chamaBalanceador(metodo, endereco, segredo string, corpo []byte) (*http.Res
 	return cliente.Do(req)
 }
 
-// ConexoesRecentes busca as últimas conexões vistas pelo balanceador.
+// ConexoesRecentes busca as últimas conexões vistas pelo balanceador, de
+// todos os pools (visão do admin e do dashboard).
 func ConexoesRecentes(enderecoAPI, segredo string) ([]Conexao, error) {
-	resp, err := chamaBalanceador(http.MethodGet, enderecoAPI+"/conexoes", segredo, nil)
+	return buscaConexoes(enderecoAPI+"/conexoes", segredo)
+}
+
+// ConexoesDoPool busca só as conexões do pool do token, pra cada operador
+// ver apenas as dele.
+func ConexoesDoPool(enderecoAPI, token, segredo string) ([]Conexao, error) {
+	return buscaConexoes(enderecoAPI+"/conexoes?token="+url.QueryEscape(token), segredo)
+}
+
+func buscaConexoes(endereco, segredo string) ([]Conexao, error) {
+	resp, err := chamaBalanceador(http.MethodGet, endereco, segredo, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -87,7 +100,16 @@ func ConexoesRecentes(enderecoAPI, segredo string) ([]Conexao, error) {
 // Quem chama calcula a taxa comparando duas leituras no tempo, como o
 // dashboard já faz com a amostra de CPU do host.
 func Throughput(enderecoAPI, segredo string) (upload, download int64, err error) {
-	resp, err := chamaBalanceador(http.MethodGet, enderecoAPI+"/throughput", segredo, nil)
+	return buscaThroughput(enderecoAPI+"/throughput", segredo)
+}
+
+// ThroughputDoPool busca os totais só do pool do token.
+func ThroughputDoPool(enderecoAPI, token, segredo string) (upload, download int64, err error) {
+	return buscaThroughput(enderecoAPI+"/throughput?token="+url.QueryEscape(token), segredo)
+}
+
+func buscaThroughput(endereco, segredo string) (upload, download int64, err error) {
+	resp, err := chamaBalanceador(http.MethodGet, endereco, segredo, nil)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -132,13 +154,16 @@ func ProximoEnderecoGateway(enderecoAPI, token, segredo string) (string, error) 
 }
 
 // SincronizaPoolBalanceador manda ao balanceador a lista atual de
-// gateways ativos do pool de token, via PUT /pools/{token}. Cria o pool no
+// gateways ativos do pool de token e o IP de saída de cada um (endereço do
+// gateway -> IP de saída), via PUT /pools/{token}. Cria o pool no
 // balanceador se ainda não existir, ou atualiza o já existente, sem
-// precisar reiniciá-lo.
-func SincronizaPoolBalanceador(enderecoAPI, token string, enderecos []string, segredo string) error {
+// precisar reiniciá-lo. O balanceador grava o IP de saída em cada conexão no
+// momento em que ela acontece.
+func SincronizaPoolBalanceador(enderecoAPI, token string, enderecos []string, ipsSaida map[string]string, segredo string) error {
 	corpo, err := json.Marshal(struct {
-		Enderecos []string `json:"enderecos"`
-	}{Enderecos: enderecos})
+		Enderecos []string          `json:"enderecos"`
+		IPsSaida  map[string]string `json:"ips_saida"`
+	}{Enderecos: enderecos, IPsSaida: ipsSaida})
 	if err != nil {
 		return err
 	}
