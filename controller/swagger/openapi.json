@@ -472,7 +472,7 @@
             "operador": []
           }
         ],
-        "description": "Só espia, não consome a vez do round-robin. Só é confiável com um cliente de cada vez usando o pool: se outra conexão do mesmo token entrar entre esta chamada e a sua requisição, é ela que consome a vez.",
+        "description": "Só espia, não consome a vez do round-robin. Só é confiável com um cliente de cada vez usando o pool: se outra conexão do mesmo token entrar entre esta chamada e a sua requisição, é ela que consome a vez. `pais`, `pais_codigo` e `cidade` vêm do nome do servidor do provedor de VPN (por exemplo `usa-kansas-city`), sem consulta externa: é o local que o provedor declara, que normalmente, mas nem sempre, coincide com o que um banco de GeoIP diria do `ip_saida`.",
         "responses": {
           "200": {
             "description": "Próximo gateway",
@@ -486,12 +486,30 @@
                     },
                     "ip_saida": {
                       "type": "string"
+                    },
+                    "servidor": {
+                      "type": "string",
+                      "description": "nome do servidor do provedor de VPN"
+                    },
+                    "pais_codigo": {
+                      "type": "string",
+                      "description": "código ISO 3166-1 alfa-3"
+                    },
+                    "pais": {
+                      "type": "string"
+                    },
+                    "cidade": {
+                      "type": "string"
                     }
                   }
                 },
                 "example": {
-                  "gateway": "cyclops-gw-4",
-                  "ip_saida": "185.153.151.137"
+                  "gateway": "cyclops-gw-1",
+                  "ip_saida": "37.120.235.22",
+                  "servidor": "usa-kansas-city",
+                  "pais_codigo": "USA",
+                  "pais": "United States",
+                  "cidade": "Kansas City"
                 }
               }
             }

@@ -198,8 +198,17 @@ curl -s http://127.0.0.1:9090/next -H "Authorization: Bearer SEU_TOKEN"
 ```
 
 ```json
-{"gateway": "cyclops-gw-4", "ip_saida": "185.153.151.137"}
+{
+  "gateway": "cyclops-gw-1",
+  "ip_saida": "37.120.235.22",
+  "servidor": "usa-kansas-city",
+  "pais_codigo": "USA",
+  "pais": "United States",
+  "cidade": "Kansas City"
+}
 ```
+
+`pais`, `pais_codigo` e `cidade` saem do nome do servidor do provedor de VPN (`servidor`, no formato `país-cidade`), sem consultar nenhum serviço externo. É o local que o provedor **declara** para o servidor: normalmente coincide com o que um banco de GeoIP diria do `ip_saida`, mas nem sempre (há IPs de localização virtual). Cidades vêm sem acento (`Sao Paulo`).
 
 **Isso só é confiável com um cliente de cada vez usando aquele pool.** Se outra conexão do mesmo token entrar entre a sua chamada a `/next` e a sua requisição de verdade, é ela que consome essa vez, não a sua. Um script sequencial, sozinho nesse pool, não tem esse problema.
 

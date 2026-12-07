@@ -278,17 +278,17 @@ func (c *Controlador) enderecosSaidaAtivos() []string {
 // gatewayPeloIPInterno acha o slot (em qualquer pool) cujo IP interno bate
 // com host, pra traduzir o endereço que o balanceador devolve (interno,
 // sem IP de saída) pro gateway e IP de saída correspondentes.
-func (c *Controlador) gatewayPeloIPInterno(host string) (nome, ipSaida string, ok bool) {
+func (c *Controlador) gatewayPeloIPInterno(host string) (slot Slot, ok bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, pool := range c.pools {
 		for _, s := range pool.Slots {
 			if s.IP == host {
-				return s.Nome, s.IPSaida, true
+				return *s, true
 			}
 		}
 	}
-	return "", "", false
+	return Slot{}, false
 }
 
 func (c *Controlador) serveStatus(ctx context.Context) {
@@ -342,16 +342,21 @@ func (c *Controlador) novoMux(ctx context.Context) *http.ServeMux {
 		if err != nil {
 			host = addr
 		}
-		nome, ipSaida, ok := c.gatewayPeloIPInterno(host)
+		slot, ok := c.gatewayPeloIPInterno(host)
 		if !ok {
 			http.Error(w, "gateway não encontrado nos slots atuais", http.StatusServiceUnavailable)
 			return
 		}
+		codigo, pais, cidade := localDoServidor(slot.Servidor)
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(struct {
-			Gateway string `json:"gateway"`
-			IPSaida string `json:"ip_saida"`
-		}{nome, ipSaida})
+			Gateway    string `json:"gateway"`
+			IPSaida    string `json:"ip_saida"`
+			Servidor   string `json:"servidor"`
+			PaisCodigo string `json:"pais_codigo"`
+			Pais       string `json:"pais"`
+			Cidade     string `json:"cidade"`
+		}{slot.Nome, slot.IPSaida, slot.Servidor, codigo, pais, cidade})
 	})
 
 	// Dispara a mesma rotação completa do atalho "r" do dashboard (troca o
