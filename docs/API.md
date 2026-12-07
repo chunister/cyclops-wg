@@ -1,6 +1,14 @@
 # API do cyclops-wg
 
-Duas APIs HTTP separadas, uma por processo. A API de pools do controlador exige um token de operador (veja "Pools e tokens" abaixo); o resto não pede autenticação nenhuma (veja "Segurança" no fim).
+Duas APIs HTTP separadas, uma por processo, e três credenciais diferentes:
+
+| Credencial | Quem usa | Vale em |
+|---|---|---|
+| **Token de operador** | Cada operador, com o próprio token | `/pools*` e `/next` do controlador, e como usuário SOCKS5 |
+| **`ADMIN_TOKEN`** | O admin | `GET /status`, `GET /status/ips` e `POST /rotate` do controlador |
+| **Segredo interno** (`X-Internal-Token`) | O controlador, ao falar com o balanceador | Toda a API do balanceador (porta `8081`) |
+
+Por padrão tudo escuta só em `127.0.0.1`: o acesso previsto é por túnel SSH ou VPN (veja "Como o operador chega até a VM" e "Segurança" no fim).
 
 ## Pools e tokens
 
@@ -25,29 +33,31 @@ curl --socks5-hostname "SEU_TOKEN:x@127.0.0.1:1080" http://ip-api.com/json
 curl -x "socks5h://SEU_TOKEN:x@127.0.0.1:1080" http://ip-api.com/json
 ```
 
-Cada token só vê os gateways do próprio pool: não tem acesso ao pool de outro operador, nem a um pool "padrão" (não existe um).
+Cada token só vê os gateways do próprio pool: não tem acesso ao pool de outro operador, nem a um pool "padrão" (não existe um). Um token vale um pool só: um segundo `POST /pools` com o mesmo token responde `409`. Para mudar o tamanho, libere (`DELETE /pools/me`) e crie de novo.
 
 ### `POST /pools`
 
-Cria o pool do token autenticado. Corpo: `{"tamanho": N, "porta_dedicada": false}` — `tamanho` é o número de gateways **ativos** (1 a 5); o controlador soma `SPARE_PER_POOL` reservas por conta própria (2 por padrão). `porta_dedicada: true` pede, além do acesso via token na porta compartilhada, uma porta SOCKS5 própria pra esse pool, sem precisar de usuário/senha (a própria porta já identifica o pool) — útil pra uma ferramenta que não suporta autenticação SOCKS5.
+Cria o pool do token autenticado. Corpo: `{"tamanho": N}` — `tamanho` é o número de gateways **ativos** (1 a 5); o controlador soma `SPARE_PER_POOL` reservas por conta própria (2 por padrão), e tudo conta no teto global `MAX_GATEWAYS`.
 
 ```bash
 curl -s -X POST http://127.0.0.1:9090/pools \
   -H "Authorization: Bearer SEU_TOKEN" \
-  -d '{"tamanho": 2, "porta_dedicada": true}'
+  -d '{"tamanho": 2}'
 ```
 
 ```json
-{"proxy": "203.0.113.5:1080", "proxy_dedicado": "203.0.113.5:11080", "ativos": 2, "reservas": 2}
+{"proxy": "127.0.0.1:1080", "ativos": 2, "reservas": 2}
 ```
 
-`proxy` é a porta compartilhada (ainda precisa do token como usuário SOCKS5); `proxy_dedicado` só aparece se `porta_dedicada` foi pedida, e nessa não precisa de usuário/senha. O host na resposta é o mesmo usado para chegar nesta chamada — se você acessa o controlador por outro IP, é esse IP que volta aqui.
+`proxy` é a porta SOCKS5 compartilhada, que exige o token como usuário. O host na resposta é o mesmo usado para chegar nesta chamada — se você acessa o controlador por outro IP, é esse IP que volta aqui.
+
+A porta dedicada por pool (`porta_dedicada`) foi removida: ela não pedia credencial, e o isolamento entre operadores fica todo no token. Quem ainda mandar `"porta_dedicada": true` recebe `400`.
 
 Essa chamada demora: ela só responde depois que os túneis WireGuard do pool já subiram e passaram pela primeira verificação, então espere alguns segundos.
 
 Respostas de erro:
 
-- `400`: corpo inválido, ou `tamanho` fora de 1 a 5.
+- `400`: corpo inválido, `tamanho` fora de 1 a 5, ou `porta_dedicada` pedida (removida).
 - `401`: token ausente ou desconhecido.
 - `409`: esse token já tem um pool (libere com `DELETE /pools/me` antes de criar outro), ou criar esse pool passaria do teto `MAX_GATEWAYS`.
 - `503`: sem servidor livre no catálogo pra montar o pool agora.
@@ -62,6 +72,32 @@ curl -s http://127.0.0.1:9090/pools/me -H "Authorization: Bearer SEU_TOKEN"
 
 `404` se esse token não tiver pool no momento.
 
+### `GET /pools/me/conexoes`
+
+Conexões recentes do pool do token (até `CONN_HISTORY`, da mais nova para a mais velha), cada uma com o **IP de saída** pelo qual ela saiu. Serve para uma aplicação registrar em log por onde cada conexão foi: ela reconhece a sua pela `origem` (o `ip:porta` do socket local). O IP de saída é gravado no momento da conexão, então continua certo mesmo se o gateway for rotacionado depois.
+
+```bash
+curl -s http://127.0.0.1:9090/pools/me/conexoes -H "Authorization: Bearer SEU_TOKEN"
+```
+
+```json
+[{"quando": "2026-12-07T10:00:00Z", "origem": "10.0.0.5:51000", "destino": "alvo.test:443", "ip_saida": "203.0.113.9"}]
+```
+
+O operador só vê o que é dele: nada de outros pools, do gateway interno nem do token. `401` sem token de operador (o `ADMIN_TOKEN` não vale aqui), `404` se o token não tiver pool.
+
+### `GET /pools/me/throughput`
+
+Bytes enviados e recebidos só pelo pool do token desde que ele foi criado. Para virar taxa, compare duas leituras com um intervalo conhecido.
+
+```bash
+curl -s http://127.0.0.1:9090/pools/me/throughput -H "Authorization: Bearer SEU_TOKEN"
+```
+
+```json
+{"upload_bytes": 1048576, "download_bytes": 5242880}
+```
+
 ### `POST /pools/me/rotate`
 
 Rotação completa, mas só do pool do token: troca o servidor de todos os gateways desse pool, ativos e reserva, sem afetar os outros operadores. Assíncrono, como o `/rotate` global abaixo.
@@ -72,22 +108,55 @@ curl -s -X POST http://127.0.0.1:9090/pools/me/rotate -H "Authorization: Bearer 
 
 ### `DELETE /pools/me`
 
-Libera o pool do token: derruba os containers, libera a porta dedicada (se havia uma) e devolve a vaga no teto `MAX_GATEWAYS` pra outro operador.
+Libera o pool do token: derruba os containers, apaga o histórico de conexões dele e devolve a vaga no teto `MAX_GATEWAYS` pra outro operador.
 
 ```bash
 curl -s -X DELETE http://127.0.0.1:9090/pools/me -H "Authorization: Bearer SEU_TOKEN"
 ```
 
+## Como o operador chega até a VM
+
+As portas do proxy (`SOCKS_PORT`, padrão `1080`) e da API do controlador (`CONTROLLER_PORT`, padrão `9090`) escutam só em `127.0.0.1` por padrão, então o operador precisa de um túnel até a VM. Duas formas, e o operador não precisa de terminal (shell) na VM em nenhuma delas.
+
+### Por túnel SSH
+
+Na máquina do operador, deixe o túnel aberto e use tudo em `127.0.0.1`:
+
+```bash
+# Terminal 1: abre o túnel (fica aberto)
+ssh -N -L 9090:127.0.0.1:9090 -L 1080:127.0.0.1:1080 operador@IP_DA_VM
+
+# Terminal 2: cria o pool (3 gateways ativos) e usa o proxy
+curl -s -X POST http://127.0.0.1:9090/pools -H "Authorization: Bearer SEU_TOKEN" -d '{"tamanho": 3}'
+curl -sS --socks5-hostname SEU_TOKEN:x@127.0.0.1:1080 https://ifconfig.me
+```
+
+Para a conta SSH servir só de túnel, sem terminal, o admin configura no `sshd_config` da VM:
+
+```
+Match User operador
+    PermitTTY no
+    ForceCommand /usr/sbin/nologin
+    AllowTcpForwarding local
+    PermitOpen 127.0.0.1:1080 127.0.0.1:9090
+```
+
+### Por VPN (WireGuard)
+
+A VM tem um IP na VPN (por exemplo `10.8.0.1`). No `.env` da VM, `SOCKS_BIND_IP=10.8.0.1` e `CONTROLLER_BIND_IP=10.8.0.1` fazem o proxy e a API escutarem nessa interface (e também em `127.0.0.1`). O operador então usa `10.8.0.1:9090` e `10.8.0.1:1080` direto, sem `-L`.
+
 ## Controlador (`CONTROLLER_PORT`, padrão `9090`)
 
-Só sobe quando `DASHBOARD=0` ou em paralelo ao dashboard, não precisa desligar a tela pra usar. As rotas abaixo (fora as de `/pools*`, documentadas acima) **não** pedem token: são visão de admin sobre todos os pools de uma vez.
+Só sobe quando `DASHBOARD=0` ou em paralelo ao dashboard, não precisa desligar a tela pra usar. Escuta em `CONTROLLER_BIND_IP` (padrão `127.0.0.1`).
+
+`GET /status`, `GET /status/ips` e `POST /rotate` são visão e ação de **admin** sobre todos os pools de uma vez: exigem `Authorization: Bearer <ADMIN_TOKEN>`. O token de um operador **não** vale neles (`401`), e sem `ADMIN_TOKEN` configurado eles ficam desabilitados (`403`). O dashboard lê os dados dentro do mesmo processo e não depende disso. O `/next` abaixo é do operador.
 
 ### `GET /status`
 
 Lista completa dos gateways de **todos** os pools, ativos e reserva. O mesmo dado que preenche as tabelas do dashboard, agora com o rótulo do operador dono de cada slot.
 
 ```bash
-curl -s http://127.0.0.1:9090/status
+curl -s http://127.0.0.1:9090/status -H "Authorization: Bearer SEU_ADMIN_TOKEN"
 ```
 
 ```json
@@ -111,7 +180,7 @@ curl -s http://127.0.0.1:9090/status
 Só os IPs de saída dos gateways **ativos** de todos os pools (reserva não recebe tráfego do balanceador, por isso fica de fora). Pensado pra script que precisa saber rápido quais saídas estão no ar, sem filtrar o JSON completo na mão.
 
 ```bash
-curl -s http://127.0.0.1:9090/status/ips
+curl -s http://127.0.0.1:9090/status/ips -H "Authorization: Bearer SEU_ADMIN_TOKEN"
 ```
 
 ```json
@@ -136,10 +205,10 @@ Devolve `401` sem token válido, `503` se nenhum gateway do pool estiver saudáv
 
 ### `POST /rotate`
 
-Dispara a mesma rotação completa do atalho `r` do dashboard: troca o servidor de **todos** os gateways de **todos** os pools de uma vez, ativos e reserva, mesmo os que não falharam. Assíncrono — responde antes da rotação terminar (pode levar bem mais que um request HTTP costuma esperar, com catálogos grandes). Não pede token: é uma ação de admin sobre tudo que está rodando.
+Dispara a mesma rotação completa do atalho `r` do dashboard: troca o servidor de **todos** os gateways de **todos** os pools de uma vez, ativos e reserva, mesmo os que não falharam. Assíncrono — responde antes da rotação terminar (pode levar bem mais que um request HTTP costuma esperar, com catálogos grandes). Exige o `ADMIN_TOKEN`: é uma ação de admin sobre tudo que está rodando. Um operador que queira trocar só os próprios IPs usa `POST /pools/me/rotate`.
 
 ```bash
-curl -s -X POST http://127.0.0.1:9090/rotate
+curl -s -X POST http://127.0.0.1:9090/rotate -H "Authorization: Bearer SEU_ADMIN_TOKEN"
 ```
 
 - `202 Accepted`: rotação disparada.
@@ -149,14 +218,16 @@ Não tem confirmação nem "desfazer": ao contrário do atalho `r` do dashboard 
 
 ## Balanceador (`API_PORT`, padrão `8081`)
 
-Sempre no ar enquanto o balanceador estiver rodando, com ou sem o controlador. Essas rotas são de baixo nível: normalmente você quer as do controlador acima, que já fazem a tradução pra IP de saída e cuidam da autenticação.
+Sempre no ar enquanto o balanceador estiver rodando, com ou sem o controlador, mas publicada só em `127.0.0.1`. Essas rotas são de baixo nível e **só o controlador as usa**: normalmente você quer as do controlador acima, que já fazem a tradução pra IP de saída e cuidam da autenticação.
+
+Toda rota exige o cabeçalho `X-Internal-Token` com o segredo interno. O controlador gera esse segredo a cada subida (32 bytes aleatórios) e o passa ao container do balanceador como `INTERNAL_TOKEN`, então não há nada a configurar. Sem `INTERNAL_TOKEN` (o teste rápido do `docker-compose.yml`, sem controlador), a leitura continua aberta e `PUT`/`DELETE` respondem `403`: ninguém consegue cadastrar um pool com um token inventado.
 
 ### `GET /status`
 
 Estado de cada gateway de cada pool, do ponto de vista do balanceador: identificador curto do pool (`pool`, 8 caracteres derivados do token por SHA-256, nunca o token em si), endereço interno, e se está saudável (não sabe IP de saída nem o rótulo do operador, isso só o controlador sabe).
 
 ```bash
-curl -s http://127.0.0.1:8081/status
+curl -s http://127.0.0.1:8081/status -H "X-Internal-Token: $INTERNAL_TOKEN"
 ```
 
 ```json
@@ -177,16 +248,24 @@ curl -s "http://127.0.0.1:8081/next?token=SEU_TOKEN"
 
 ### `GET /conexoes`
 
-Últimas conexões vistas (até `CONN_HISTORY` linhas), a mesma lista da tabela "conexões recentes" do dashboard.
+Últimas conexões vistas (até `CONN_HISTORY` linhas), a mesma lista da tabela "conexões recentes" do dashboard. Cada uma traz o `pool`, a `origem`, o `destino`, o `gateway` interno e o `ip_saida`. Com `?token=SEU_TOKEN`, só as conexões do pool daquele token: é assim que o controlador mostra a cada operador apenas as dele. O histórico é guardado por pool, cada um com o limite `CONN_HISTORY`.
 
 ### `GET /throughput`
 
-Totais acumulados de upload/download em bytes. Pra virar uma taxa, compare duas leituras com um intervalo de tempo conhecido (é assim que o dashboard calcula up/down por segundo).
+Totais acumulados de upload/download em bytes. Pra virar uma taxa, compare duas leituras com um intervalo de tempo conhecido (é assim que o dashboard calcula up/down por segundo). Com `?token=SEU_TOKEN`, os totais só do pool daquele token (`404` se ele não existir).
 
 ### `PUT /pools/{token}` e `DELETE /pools/{token}`
 
-Só o controlador chama isso, pra criar/atualizar ou liberar o pool de um token sem reiniciar o balanceador. `PUT`, corpo: `{"enderecos": ["172.19.0.2:1090", ...], "porta": "11080"}` (`porta` vazia = sem porta dedicada). `DELETE` fecha a porta dedicada (se houver) e tira o pool da rotação.
+Só o controlador chama isso, pra criar/atualizar ou liberar o pool de um token sem reiniciar o balanceador. `PUT`, corpo: `{"enderecos": ["172.19.0.2:1090", ...], "ips_saida": {"172.19.0.2:1090": "203.0.113.9", ...}}`. O `ips_saida` (endereço do gateway para IP de saída) é opcional: o balanceador o grava em cada conexão no momento em que ela acontece. Um campo `porta` enviado por um controlador antigo é ignorado. `DELETE` tira o pool da rotação e apaga o histórico de conexões dele.
 
 ## Segurança
 
-A API de pools do controlador (`/pools*`) exige o cabeçalho `Authorization: Bearer <token>`; todo o resto (`GET /status`, `GET /status/ips`, `POST /rotate` no controlador, e toda a API do balanceador) não pede autenticação nenhuma. Por padrão o `API_PORT` do balanceador é publicado em todas as interfaces do host (não respeita `SOCKS_BIND_IP`, que só controla o `SOCKS_PORT` e as portas dedicadas de pool); o `CONTROLLER_PORT` também escuta em todas as interfaces, sem opção de restringir hoje. Isso quer dizer que, se o host estiver acessível pela rede (ou pela internet), qualquer um que alcançar essas portas consegue ler a lista de IPs de saída de todo mundo e, pior, disparar `POST /rotate` à vontade — mesmo sem token. Se for expor esse host além do `localhost`, proteja essas portas com firewall (ou um proxy reverso com autenticação na frente) antes de abrir pra rede.
+O desenho assume que os operadores chegam por **túnel SSH ou VPN** (veja "Como o operador chega até a VM"), e por isso nada escuta na rede por padrão:
+
+- `SOCKS_BIND_IP` (porta `1080`) e `CONTROLLER_BIND_IP` (porta `9090`) têm padrão `127.0.0.1`. Um valor que não bate com nenhuma interface do host cai para `127.0.0.1`, nunca para `0.0.0.0`. Para a VPN, use o IP da interface dela; `0.0.0.0` abre para todas as interfaces e só deve ser usado atrás de firewall.
+- A `8081` do balanceador é publicada só em `127.0.0.1`, qualquer que seja o `SOCKS_BIND_IP`, e exige o segredo interno.
+- O isolamento entre operadores é o token: sem ele não há acesso ao pool de ninguém. Cada operador só consulta e mexe no próprio pool (`/pools/me*`), e os endpoints globais são do admin.
+
+**O token trafega em texto puro.** A autenticação SOCKS5 (RFC 1929) e o cabeçalho `Bearer` da API em HTTP não são cifrados, então quem estiver no caminho da rede os lê. Por isso o túnel SSH ou a VPN não são opcionais se o host for alcançável por uma rede em que você não confia: eles são o que cifra o token. Não exponha `1080` nem `9090` direto à internet.
+
+Se um operador tiver **terminal (shell) na VM**, ele alcança qualquer porta local. As rotas do operador seguem protegidas pelo token, e a API do balanceador pelo segredo interno, mas prefira contas só de túnel (`PermitTTY no` e `PermitOpen`, como no exemplo acima).
