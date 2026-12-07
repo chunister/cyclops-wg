@@ -7,6 +7,7 @@ import (
 	"io"
 	"log"
 	"net"
+	"strconv"
 	"sync/atomic"
 	"time"
 )
@@ -230,7 +231,9 @@ func leRequisicaoConnect(c net.Conn) (string, error) {
 	}
 	porta := binary.BigEndian.Uint16(portaBytes)
 
-	return fmt.Sprintf("%s:%d", host, porta), nil
+	// JoinHostPort põe colchetes em IPv6 ("[::1]:443"); um Sprintf simples
+	// geraria "::1:443", que net.SplitHostPort depois recusa.
+	return net.JoinHostPort(host, strconv.Itoa(int(porta))), nil
 }
 
 func responde(c net.Conn, codigo byte) error {
