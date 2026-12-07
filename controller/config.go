@@ -2,6 +2,7 @@ package main
 
 import (
 	"log"
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -27,6 +28,7 @@ type Config struct {
 	SocksBindIP          string // "127.0.0.1" (só local), "0.0.0.0" (todas as interfaces), ou uma IP de rede específica do host
 	ApiPort              string
 	ControllerPort       string
+	ControllerBindIP     string // onde a API do controlador (CONTROLLER_PORT) escuta; "127.0.0.1" por padrão
 	Dashboard            bool
 	FullRotateInterval   int // segundos; 0 desliga a rotação periódica completa
 	Lang                 string
@@ -92,9 +94,10 @@ func carregaConfig() Config {
 		HealthFails:          envInt("HEALTH_FAILS", 3),
 		ServerCooldown:       envInt("SERVER_COOLDOWN", 600),
 		SocksPort:            env("SOCKS_PORT", "1080"),
-		SocksBindIP:          validaSocksBindIP(env("SOCKS_BIND_IP", "0.0.0.0")),
+		SocksBindIP:          validaBindIP("SOCKS_BIND_IP", env("SOCKS_BIND_IP", "127.0.0.1")),
 		ApiPort:              env("API_PORT", "8081"),
 		ControllerPort:       env("CONTROLLER_PORT", "9090"),
+		ControllerBindIP:     validaBindIP("CONTROLLER_BIND_IP", env("CONTROLLER_BIND_IP", "127.0.0.1")),
 		Dashboard:            envBool("DASHBOARD", true),
 		FullRotateInterval:   envInt("FULL_ROTATE_INTERVAL", 0),
 		Lang:                 env("DASH_LANG", "en"),
@@ -112,11 +115,12 @@ func carregaConfig() Config {
 	}
 }
 
-// validaSocksBindIP aceita "0.0.0.0" e "127.0.0.1" direto, e qualquer outro
-// valor só se bater com uma IP de alguma interface de rede real do host;
-// fora isso, avisa no log e cai pro padrão "0.0.0.0" (todas as interfaces),
-// pra não travar o controlador por causa de um IP digitado errado no .env.
-func validaSocksBindIP(v string) string {
+// validaBindIP aceita "0.0.0.0" e "127.0.0.1" direto, e qualquer outro
+// valor só se bater com uma IP de alguma interface de rede real do host
+// (a da VPN, por exemplo). Fora isso, avisa no log e cai pro loopback
+// ("127.0.0.1"), nunca pra "0.0.0.0": um erro de digitação no .env não pode
+// abrir o serviço pra rede sem ninguém ter pedido.
+func validaBindIP(chave, v string) string {
 	if v == "0.0.0.0" || v == "127.0.0.1" {
 		return v
 	}
@@ -125,8 +129,21 @@ func validaSocksBindIP(v string) string {
 			return v
 		}
 	}
-	log.Print(T("log_invalid_bind_ip", v))
-	return "0.0.0.0"
+	log.Print(T("log_invalid_bind_ip", chave, v))
+	return "127.0.0.1"
+}
+
+// enderecosDeEscuta devolve os endereços host:porta em que um serviço deve
+// escutar dado o IP configurado: só o loopback, todas as interfaces, ou (pra
+// o IP de uma interface específica, como a da VPN) essa interface mais o
+// loopback, pro admin ainda alcançar o serviço de dentro da própria máquina.
+func enderecosDeEscuta(ip, porta string) []string {
+	switch ip {
+	case "127.0.0.1", "0.0.0.0":
+		return []string{net.JoinHostPort(ip, porta)}
+	default:
+		return []string{net.JoinHostPort("127.0.0.1", porta), net.JoinHostPort(ip, porta)}
+	}
 }
 
 func env(chave, padrao string) string {

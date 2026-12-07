@@ -352,10 +352,12 @@ func (c *Controlador) serveStatus(ctx context.Context) {
 
 	c.registraRotasPools(mux, ctx)
 
-	go func() {
-		if err := http.ListenAndServe(":"+c.cfg.ControllerPort, mux); err != nil {
-			log.Print(T("log_status_server_error", err))
-		}
-	}()
-	log.Print(T("log_status_server_listening", c.cfg.ControllerPort))
+	for _, endereco := range enderecosDeEscuta(c.cfg.ControllerBindIP, c.cfg.ControllerPort) {
+		go func(endereco string) {
+			if err := http.ListenAndServe(endereco, mux); err != nil {
+				log.Print(T("log_status_server_error", err))
+			}
+		}(endereco)
+		log.Print(T("log_status_server_listening", endereco))
+	}
 }

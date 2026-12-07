@@ -16,8 +16,8 @@ services:
       HEALTH_INTERVAL: ${HEALTH_INTERVAL:-15}
       HEALTH_FAILS: ${HEALTH_FAILS:-3}
     ports:
-      - "${SOCKS_PORT:-1080}:1080"
-      - "${API_PORT:-8081}:8081"
+      - "${SOCKS_BIND_IP:-127.0.0.1}:${SOCKS_PORT:-1080}:1080"
+      - "127.0.0.1:${API_PORT:-8081}:8081"
     depends_on:
       - gateway1
     restart: unless-stopped

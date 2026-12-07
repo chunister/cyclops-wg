@@ -82,3 +82,18 @@ func TestBalanceadorPublicaSoAsDuasPortas(t *testing.T) {
 		}
 	}
 }
+
+// A API do balanceador (8081) é só do controlador: nunca é publicada além
+// do loopback, mesmo com o proxy aberto pra rede (SOCKS_BIND_IP=0.0.0.0).
+func TestAPIDoBalanceadorSoEmLoopback(t *testing.T) {
+	_, bindings := portasDoBalanceador(Config{SocksPort: "1080", ApiPort: "8081", SocksBindIP: "0.0.0.0"})
+
+	api := bindings["8081/tcp"]
+	if len(api) != 1 || api[0].HostIP != "127.0.0.1" {
+		t.Fatalf("a 8081 deveria ser publicada só em 127.0.0.1, veio %+v", api)
+	}
+	socks := bindings["1080/tcp"]
+	if len(socks) != 1 || socks[0].HostIP != "0.0.0.0" {
+		t.Fatalf("a 1080 deveria seguir SOCKS_BIND_IP=0.0.0.0, veio %+v", socks)
+	}
+}

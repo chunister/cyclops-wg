@@ -113,7 +113,7 @@ func (d *Docker) CriaGateway(ctx context.Context, nome, servidor string) error {
 // bindingsParaPorta monta as publicações de porta de um proxy SOCKS5 a
 // partir de cfg.SocksBindIP: "127.0.0.1" publica só no loopback, "0.0.0.0"
 // publica em todas as interfaces, e qualquer outra IP (uma interface de
-// rede do host, já validada em validaSocksBindIP) publica nela E no
+// rede do host, já validada em validaBindIP) publica nela E no
 // loopback, pra não perder o acesso local só porque escolheu uma IP de
 // rede específica. Usada tanto pro SOCKS_PORT compartilhado quanto pra
 // cada porta dedicada de pool em portasDedicadas, que seguem a mesma
@@ -149,7 +149,8 @@ func envDoBalanceador(cfg Config) []string {
 
 // portasDoBalanceador devolve as portas que o container do balanceador
 // expõe e como cada uma é publicada no host: só a porta SOCKS5
-// compartilhada (que exige token) e a da API (que exige o segredo interno).
+// compartilhada (que exige token) e a da API (que exige o segredo interno,
+// e só escuta em 127.0.0.1).
 func portasDoBalanceador(cfg Config) (nat.PortSet, nat.PortMap) {
 	exposedPorts := nat.PortSet{
 		"1080/tcp": struct{}{},
@@ -157,7 +158,9 @@ func portasDoBalanceador(cfg Config) (nat.PortSet, nat.PortMap) {
 	}
 	portBindings := nat.PortMap{
 		"1080/tcp": bindingsParaPorta(cfg, cfg.SocksPort),
-		"8081/tcp": {{HostIP: "0.0.0.0", HostPort: cfg.ApiPort}},
+		// A API do balanceador é só do controlador (chega por 127.0.0.1:8081):
+		// nunca vai além do loopback, qualquer que seja o SOCKS_BIND_IP.
+		"8081/tcp": {{HostIP: "127.0.0.1", HostPort: cfg.ApiPort}},
 	}
 	return exposedPorts, portBindings
 }
