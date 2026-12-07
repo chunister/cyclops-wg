@@ -12,18 +12,12 @@ import (
 	"time"
 )
 
-// Servidor SOCKS5 (RFC 1928) com duas portas de entrada possíveis:
-//   - a porta compartilhada (SOCKS_PORT), que exige autenticação por
-//     usuário/senha (RFC 1929): o usuário é um token emitido pelo admin
-//     (scripts/add-token.sh), que identifica o pool de gateways daquele
-//     operador. A senha não é validada, pode ser qualquer valor: o token
-//     já é a credencial.
-//   - uma porta dedicada por pool, opcional, aberta por GerenciadorPools só
-//     quando o controlador pede uma (POST /pools com porta_dedicada=true):
-//     nela não é preciso usuário/senha, porque a própria porta já
-//     identifica o pool.
-//
-// Em ambos os casos, só o comando CONNECT é suportado.
+// Servidor SOCKS5 (RFC 1928) com uma única porta de entrada, a compartilhada
+// (SOCKS_PORT), que exige autenticação por usuário/senha (RFC 1929): o
+// usuário é um token emitido pelo admin (scripts/add-token.sh), que
+// identifica o pool de gateways daquele operador. A senha não é validada,
+// pode ser qualquer valor: o token já é a credencial. Só o comando CONNECT
+// é suportado.
 
 const (
 	socks5Versao       = 0x05
@@ -55,21 +49,7 @@ func atendeCliente(conexao net.Conn, gerenciador *GerenciadorPools, timeoutConex
 	atendeComPool(conexao, pool, timeoutConexao, historico, metricas)
 }
 
-// atendeClienteSemAuth trata uma conexão numa porta dedicada: a porta já
-// identifica o pool, então não pede usuário/senha.
-func atendeClienteSemAuth(conexao net.Conn, pool *Pool, timeoutConexao time.Duration, historico *HistoricoConexoes, metricas *Metricas) {
-	defer conexao.Close()
-	conexao.SetDeadline(time.Now().Add(30 * time.Second))
-
-	if err := saudacaoSemAuth(conexao); err != nil {
-		log.Printf("saudação SOCKS5 (porta dedicada) falhou: %v", err)
-		return
-	}
-	atendeComPool(conexao, pool, timeoutConexao, historico, metricas)
-}
-
-// atendeComPool é o miolo compartilhado pelas duas portas de entrada:
-// escolhe um gateway do pool, abre a conexão upstream e repassa o tráfego.
+// atendeComPool é o miolo do atendimento: escolhe um gateway do pool, abre a conexão upstream e repassa o tráfego.
 func atendeComPool(conexao net.Conn, pool *Pool, timeoutConexao time.Duration, historico *HistoricoConexoes, metricas *Metricas) {
 	destino, err := leRequisicaoConnect(conexao)
 	if err != nil {
@@ -167,25 +147,6 @@ func saudacaoComToken(c net.Conn, gerenciador *GerenciadorPools) (string, error)
 		return "", err
 	}
 	return token, nil
-}
-
-// saudacaoSemAuth é a negociação de método sem autenticação (RFC 1928
-// puro): usada só na porta dedicada de um pool, onde a própria porta já
-// identifica quem pode conectar.
-func saudacaoSemAuth(c net.Conn) error {
-	cabecalho := make([]byte, 2)
-	if _, err := io.ReadFull(c, cabecalho); err != nil {
-		return err
-	}
-	if cabecalho[0] != socks5Versao {
-		return errors.New("versão não suportada")
-	}
-	metodos := make([]byte, cabecalho[1])
-	if _, err := io.ReadFull(c, metodos); err != nil {
-		return err
-	}
-	_, err := c.Write([]byte{socks5Versao, semAutenticar})
-	return err
 }
 
 func leRequisicaoConnect(c net.Conn) (string, error) {

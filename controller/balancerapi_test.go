@@ -57,7 +57,7 @@ func TestChamadasAoBalanceadorEnviamOSegredo(t *testing.T) {
 	if _, err := ProximoEnderecoGateway(srv.URL, "tok", segredo); err != nil {
 		t.Fatalf("ProximoEnderecoGateway: %v", err)
 	}
-	if err := SincronizaPoolBalanceador(srv.URL, "tok", []string{"a:1090"}, "", segredo); err != nil {
+	if err := SincronizaPoolBalanceador(srv.URL, "tok", []string{"a:1090"}, segredo); err != nil {
 		t.Fatalf("SincronizaPoolBalanceador: %v", err)
 	}
 	if err := RemovePoolBalanceador(srv.URL, "tok", segredo); err != nil {
@@ -86,7 +86,7 @@ func TestSegredoRecusadoViraErro(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	if err := SincronizaPoolBalanceador(srv.URL, "tok", []string{"a:1090"}, "", "errado"); err == nil {
+	if err := SincronizaPoolBalanceador(srv.URL, "tok", []string{"a:1090"}, "errado"); err == nil {
 		t.Fatal("SincronizaPoolBalanceador deveria falhar com 401")
 	}
 	if err := RemovePoolBalanceador(srv.URL, "tok", "errado"); err == nil {

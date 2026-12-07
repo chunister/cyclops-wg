@@ -50,11 +50,17 @@ func (c *Controlador) registraRotasPools(mux *http.ServeMux, ctx context.Context
 			return
 		}
 		var pedido struct {
-			Tamanho       int  `json:"tamanho"`
+			Tamanho int `json:"tamanho"`
+			// PortaDedicada só existe pra recusar com uma mensagem clara quem
+			// ainda a pede: a porta dedicada foi removida.
 			PortaDedicada bool `json:"porta_dedicada"`
 		}
 		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&pedido); err != nil {
 			http.Error(w, "corpo inválido, esperado {\"tamanho\": N}", http.StatusBadRequest)
+			return
+		}
+		if pedido.PortaDedicada {
+			http.Error(w, "porta_dedicada foi removida: use a porta compartilhada (campo proxy) com o token como usuário SOCKS5", http.StatusBadRequest)
 			return
 		}
 		if pedido.Tamanho < 1 || pedido.Tamanho > 5 {
@@ -62,7 +68,7 @@ func (c *Controlador) registraRotasPools(mux *http.ServeMux, ctx context.Context
 			return
 		}
 
-		pool, err := c.CriaPool(ctx, token, operador, pedido.Tamanho, pedido.PortaDedicada)
+		_, err := c.CriaPool(ctx, token, operador, pedido.Tamanho)
 		if err != nil {
 			status := http.StatusServiceUnavailable
 			if errors.Is(err, errPoolJaExiste) || errors.Is(err, errPoolCeiling) {
@@ -74,17 +80,13 @@ func (c *Controlador) registraRotasPools(mux *http.ServeMux, ctx context.Context
 
 		hostAPI := hostDaRequisicao(r)
 		resp := struct {
-			Proxy         string `json:"proxy"`
-			ProxyDedicado string `json:"proxy_dedicado,omitempty"`
-			Ativos        int    `json:"ativos"`
-			Reservas      int    `json:"reservas"`
+			Proxy    string `json:"proxy"`
+			Ativos   int    `json:"ativos"`
+			Reservas int    `json:"reservas"`
 		}{
 			Proxy:    net.JoinHostPort(hostAPI, c.cfg.SocksPort),
 			Ativos:   pedido.Tamanho,
 			Reservas: c.cfg.SparePerPool,
-		}
-		if pool.PortaDedicada != "" {
-			resp.ProxyDedicado = net.JoinHostPort(hostAPI, pool.PortaDedicada)
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusCreated)

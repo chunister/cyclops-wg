@@ -8,16 +8,6 @@ import (
 	"time"
 )
 
-// portaDedicadaBase e portaDedicadaQtde definem o range de portas SOCKS5
-// dedicadas (uma por pool, só se pedida em POST /pools) que o balanceador
-// pode abrir sob demanda. Têm que bater com o range publicado em
-// CriaBalanceador (docker.go): uma porta aberta no balanceador que não
-// esteja publicada no host não chega a lugar nenhum.
-const (
-	portaDedicadaBase = 11080
-	portaDedicadaQtde = 50 // 11080-11129
-)
-
 var (
 	errPoolJaExiste = errors.New("pool já existe para este token; libere com DELETE /pools/me antes de criar outro")
 	errPoolCeiling  = errors.New("capacidade máxima de containers atingida; tente de novo mais tarde ou peça um pool menor")
@@ -28,11 +18,10 @@ var (
 // único e fixo de antes: cada operador tem o seu, criado sob demanda e
 // liberado quando quiser (DELETE /pools/me).
 type PoolOperador struct {
-	Operador      string
-	Slots         []*Slot
-	PortaDedicada string // "" se este pool não tem porta dedicada própria
-	CriadoEm      time.Time
-	Rotacionando  bool
+	Operador     string
+	Slots        []*Slot
+	CriadoEm     time.Time
+	Rotacionando bool
 }
 
 // usadosGlobais lista os servidores em uso por QUALQUER pool agora, pra
@@ -66,24 +55,6 @@ func (c *Controlador) proximoNomeGateway() string {
 	return fmt.Sprintf("cyclops-gw-%d", c.proximoNumero)
 }
 
-// proximaPortaDedicada devolve a próxima porta livre do range reservado
-// pra portas dedicadas, ou "" se o range inteiro já estiver em uso.
-func (c *Controlador) proximaPortaDedicada() string {
-	emUso := map[string]bool{}
-	for _, pool := range c.pools {
-		if pool.PortaDedicada != "" {
-			emUso[pool.PortaDedicada] = true
-		}
-	}
-	for i := 0; i < portaDedicadaQtde; i++ {
-		porta := fmt.Sprintf("%d", portaDedicadaBase+i)
-		if !emUso[porta] {
-			return porta
-		}
-	}
-	return ""
-}
-
 // removeContainers derruba os containers dos slots dados, usado tanto pra
 // liberar um pool de verdade quanto pra desfazer uma criação que falhou no
 // meio do caminho.
@@ -99,7 +70,7 @@ func (c *Controlador) removeContainers(ctx context.Context, slots []*Slot) {
 // devolve depois que o balanceador já está sincronizado com a lista de
 // ativos — por isso pode levar alguns segundos. Em caso de erro no meio do
 // caminho, remove os containers já criados pra não deixar nada pra trás.
-func (c *Controlador) CriaPool(ctx context.Context, token, operador string, tamanho int, comPortaDedicada bool) (*PoolOperador, error) {
+func (c *Controlador) CriaPool(ctx context.Context, token, operador string, tamanho int) (*PoolOperador, error) {
 	c.mu.Lock()
 	if _, existe := c.pools[token]; existe {
 		c.mu.Unlock()
@@ -111,14 +82,6 @@ func (c *Controlador) CriaPool(ctx context.Context, token, operador string, tama
 		log.Print(T("log_pool_ceiling_reached", operador, precisa, c.cfg.MaxGateways))
 		return nil, errPoolCeiling
 	}
-	var porta string
-	if comPortaDedicada {
-		porta = c.proximaPortaDedicada()
-		if porta == "" {
-			c.mu.Unlock()
-			return nil, fmt.Errorf("nenhuma porta dedicada livre no momento")
-		}
-	}
 	usados := c.usadosGlobais()
 	var nomes []string
 	for i := 0; i < precisa; i++ {
@@ -126,7 +89,7 @@ func (c *Controlador) CriaPool(ctx context.Context, token, operador string, tama
 	}
 	c.mu.Unlock()
 
-	pool := &PoolOperador{Operador: operador, PortaDedicada: porta, CriadoEm: time.Now()}
+	pool := &PoolOperador{Operador: operador, CriadoEm: time.Now()}
 	for i, nome := range nomes {
 		servidor, err := Escolhe(c.catalogo, usados, c.cooldown, time.Duration(c.cfg.ServerCooldown)*time.Second, c.latencia, c.cfg.LatencyTopServers)
 		if err != nil {
@@ -176,7 +139,7 @@ func (c *Controlador) CriaPool(ctx context.Context, token, operador string, tama
 }
 
 // publicaPool manda ao balanceador a lista atual de IP:1090 dos ativos
-// deste pool, e a porta dedicada (se houver).
+// deste pool.
 func (c *Controlador) publicaPool(token string, pool *PoolOperador) error {
 	var enderecos []string
 	for _, s := range pool.Slots {
@@ -184,11 +147,11 @@ func (c *Controlador) publicaPool(token string, pool *PoolOperador) error {
 			enderecos = append(enderecos, s.IP+":1090")
 		}
 	}
-	return SincronizaPoolBalanceador(c.cfg.BalancerAddr, token, enderecos, pool.PortaDedicada, c.cfg.InternalToken)
+	return SincronizaPoolBalanceador(c.cfg.BalancerAddr, token, enderecos, c.cfg.InternalToken)
 }
 
 // RemovePool libera o pool do token: remove os containers, e tira o pool
-// (e a porta dedicada, se houver) do balanceador.
+// do balanceador.
 func (c *Controlador) RemovePool(ctx context.Context, token string) error {
 	c.mu.Lock()
 	pool, ok := c.pools[token]

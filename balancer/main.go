@@ -21,7 +21,7 @@ func main() {
 
 	historico := NovoHistorico(envInt("CONN_HISTORY", 20))
 	metricas := NovoMetricas()
-	gerenciador := NovoGerenciadorPools(timeoutConexao, historico, metricas)
+	gerenciador := NovoGerenciadorPools()
 
 	// BOOTSTRAP_TOKEN + GATEWAYS existem só para o docker-compose.yml de
 	// teste rápido (sem controlador nenhum no ar pra chamar PUT
@@ -31,9 +31,7 @@ func main() {
 	// sem precisar de uma chamada HTTP separada.
 	if bootstrapToken := env("BOOTSTRAP_TOKEN", ""); bootstrapToken != "" {
 		if enderecos := dividePorVirgula(env("GATEWAYS", "")); len(enderecos) > 0 {
-			if err := gerenciador.Sincroniza(bootstrapToken, enderecos, ""); err != nil {
-				log.Printf("BOOTSTRAP_TOKEN: %v", err)
-			}
+			gerenciador.Sincroniza(bootstrapToken, enderecos)
 		}
 	}
 

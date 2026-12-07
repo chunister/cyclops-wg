@@ -35,7 +35,7 @@ func TestIntegracaoComBalanceadorReal(t *testing.T) {
 		t.Fatalf("testaGateway deveria passar: %v", err)
 	}
 
-	if err := SincronizaPoolBalanceador("http://127.0.0.1:1097", "token-de-teste", []string{"127.0.0.1:1095"}, "", "segredo-de-teste"); err != nil {
+	if err := SincronizaPoolBalanceador("http://127.0.0.1:1097", "token-de-teste", []string{"127.0.0.1:1095"}, "segredo-de-teste"); err != nil {
 		t.Fatalf("SincronizaPoolBalanceador falhou: %v", err)
 	}
 

@@ -1,41 +1,24 @@
 package main
 
-import (
-	"fmt"
-	"net"
-	"sync"
-	"time"
-)
+import "sync"
 
-// PoolOperador é o pool de gateways de um operador (chave = token) e,
-// opcionalmente, o listener da porta dedicada daquele pool.
+// PoolOperador é o pool de gateways de um operador (chave = token).
 type PoolOperador struct {
-	Pool     *Pool
-	Porta    string
-	listener net.Listener
+	Pool *Pool
 }
 
 // GerenciadorPools guarda o pool de cada operador autenticado (token ->
-// pool) e abre/fecha o listener da porta dedicada de cada um conforme o
-// controlador sincroniza (PUT /pools/{token}) ou libera (DELETE
-// /pools/{token}) um pool. Não existe mais um pool padrão/anônimo: sem
-// token sincronizado, não há pool nenhum.
+// pool) conforme o controlador sincroniza (PUT /pools/{token}) ou libera
+// (DELETE /pools/{token}) um pool. Não existe mais um pool padrão/anônimo:
+// sem token sincronizado, não há pool nenhum. Todo acesso ao proxy passa
+// pela porta compartilhada, que exige o token.
 type GerenciadorPools struct {
 	mu    sync.RWMutex
 	pools map[string]*PoolOperador
-
-	timeoutConexao time.Duration
-	historico      *HistoricoConexoes
-	metricas       *Metricas
 }
 
-func NovoGerenciadorPools(timeoutConexao time.Duration, historico *HistoricoConexoes, metricas *Metricas) *GerenciadorPools {
-	return &GerenciadorPools{
-		pools:          map[string]*PoolOperador{},
-		timeoutConexao: timeoutConexao,
-		historico:      historico,
-		metricas:       metricas,
-	}
+func NovoGerenciadorPools() *GerenciadorPools {
+	return &GerenciadorPools{pools: map[string]*PoolOperador{}}
 }
 
 // Pool devolve o pool do token, ou nil se não houver (token desconhecido
@@ -72,61 +55,23 @@ func (g *GerenciadorPools) Todos() map[string][]*Gateway {
 	return resultado
 }
 
-// Sincroniza cria o pool do token se ainda não existir, atualiza sua lista
-// de gateways, e garante que a porta dedicada (se pedida) esteja
-// escutando. Chamado pelo controlador via PUT /pools/{token}, tanto na
-// criação do pool quanto em toda promoção/rotação depois.
-func (g *GerenciadorPools) Sincroniza(token string, enderecos []string, porta string) error {
+// Sincroniza cria o pool do token se ainda não existir e atualiza sua
+// lista de gateways. Chamado pelo controlador via PUT /pools/{token}, tanto
+// na criação do pool quanto em toda promoção/rotação depois.
+func (g *GerenciadorPools) Sincroniza(token string, enderecos []string) {
 	g.mu.Lock()
-	po, existe := g.pools[token]
-	if !existe {
-		po = &PoolOperador{Pool: NovoPool(enderecos)}
-		g.pools[token] = po
-	} else {
+	defer g.mu.Unlock()
+	if po, existe := g.pools[token]; existe {
 		po.Pool.DefineGateways(enderecos)
+		return
 	}
-	precisaAbrir := porta != "" && po.listener == nil
-	po.Porta = porta
-	g.mu.Unlock()
-
-	if precisaAbrir {
-		return g.abrePortaDedicada(po, porta)
-	}
-	return nil
+	g.pools[token] = &PoolOperador{Pool: NovoPool(enderecos)}
 }
 
-func (g *GerenciadorPools) abrePortaDedicada(po *PoolOperador, porta string) error {
-	ln, err := net.Listen("tcp", ":"+porta)
-	if err != nil {
-		return fmt.Errorf("escutar porta dedicada %s: %w", porta, err)
-	}
-	g.mu.Lock()
-	po.listener = ln
-	g.mu.Unlock()
-
-	go func() {
-		for {
-			conexao, err := ln.Accept()
-			if err != nil {
-				return // listener fechado em Remove, sai sem logar erro
-			}
-			go atendeClienteSemAuth(conexao, po.Pool, g.timeoutConexao, g.historico, g.metricas)
-		}
-	}()
-	return nil
-}
-
-// Remove fecha a porta dedicada (se houver) e tira o pool do token da
-// rotação, chamado quando o controlador libera o pool (DELETE
-// /pools/{token}).
+// Remove tira o pool do token da rotação, chamado quando o controlador
+// libera o pool (DELETE /pools/{token}).
 func (g *GerenciadorPools) Remove(token string) {
 	g.mu.Lock()
-	po, existe := g.pools[token]
-	if existe {
-		delete(g.pools, token)
-	}
-	g.mu.Unlock()
-	if existe && po.listener != nil {
-		po.listener.Close()
-	}
+	defer g.mu.Unlock()
+	delete(g.pools, token)
 }

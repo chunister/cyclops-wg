@@ -132,14 +132,13 @@ func ProximoEnderecoGateway(enderecoAPI, token, segredo string) (string, error) 
 }
 
 // SincronizaPoolBalanceador manda ao balanceador a lista atual de
-// gateways ativos do pool de token, e a porta dedicada dele (ou "" se não
-// tiver uma), via PUT /pools/{token}. Cria o pool no balanceador se ainda
-// não existir, ou atualiza o já existente, sem precisar reiniciá-lo.
-func SincronizaPoolBalanceador(enderecoAPI, token string, enderecos []string, porta, segredo string) error {
+// gateways ativos do pool de token, via PUT /pools/{token}. Cria o pool no
+// balanceador se ainda não existir, ou atualiza o já existente, sem
+// precisar reiniciá-lo.
+func SincronizaPoolBalanceador(enderecoAPI, token string, enderecos []string, segredo string) error {
 	corpo, err := json.Marshal(struct {
 		Enderecos []string `json:"enderecos"`
-		Porta     string   `json:"porta"`
-	}{Enderecos: enderecos, Porta: porta})
+	}{Enderecos: enderecos})
 	if err != nil {
 		return err
 	}
@@ -156,9 +155,8 @@ func SincronizaPoolBalanceador(enderecoAPI, token string, enderecos []string, po
 	return nil
 }
 
-// RemovePoolBalanceador libera o pool de token no balanceador (fecha a
-// porta dedicada, se houver, e tira o pool da rotação), via DELETE
-// /pools/{token}.
+// RemovePoolBalanceador libera o pool de token no balanceador (tira o pool
+// da rotação), via DELETE /pools/{token}.
 func RemovePoolBalanceador(enderecoAPI, token, segredo string) error {
 	resp, err := chamaBalanceador(http.MethodDelete, enderecoAPI+"/pools/"+url.PathEscape(token), segredo, nil)
 	if err != nil {

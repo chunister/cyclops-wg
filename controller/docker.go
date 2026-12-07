@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"time"
 
 	"github.com/docker/docker/api/types/container"
@@ -133,20 +132,6 @@ func bindingsParaPorta(cfg Config, porta string) []nat.PortBinding {
 	}
 }
 
-// portasDedicadas lista o range inteiro de portas SOCKS5 dedicadas
-// (portaDedicadaBase..+portaDedicadaQtde, em pools.go) que o balanceador
-// pode abrir sob demanda pra um pool com porta própria. Publicadas todas
-// de uma vez na criação do balanceador: uma porta publicada sem ninguém
-// escutando dentro do container só fica de ouvido, sem efeito nenhum, até
-// o balanceador abrir o listener correspondente (GerenciadorPools.Sincroniza).
-func portasDedicadas() []string {
-	portas := make([]string, portaDedicadaQtde)
-	for i := range portas {
-		portas[i] = strconv.Itoa(portaDedicadaBase + i)
-	}
-	return portas
-}
-
 // envDoBalanceador monta as variáveis de ambiente do container do
 // balanceador, incluindo o segredo interno que ele exige na API (8081).
 func envDoBalanceador(cfg Config) []string {
@@ -162,22 +147,25 @@ func envDoBalanceador(cfg Config) []string {
 	}
 }
 
-// CriaBalanceador sobe o balanceador na rede do projeto, publicando
-// SOCKS_PORT, API_PORT, e todo o range de portas dedicadas no host.
-func (d *Docker) CriaBalanceador(ctx context.Context) error {
+// portasDoBalanceador devolve as portas que o container do balanceador
+// expõe e como cada uma é publicada no host: só a porta SOCKS5
+// compartilhada (que exige token) e a da API (que exige o segredo interno).
+func portasDoBalanceador(cfg Config) (nat.PortSet, nat.PortMap) {
 	exposedPorts := nat.PortSet{
 		"1080/tcp": struct{}{},
 		"8081/tcp": struct{}{},
 	}
 	portBindings := nat.PortMap{
-		"1080/tcp": bindingsParaPorta(d.cfg, d.cfg.SocksPort),
-		"8081/tcp": {{HostIP: "0.0.0.0", HostPort: d.cfg.ApiPort}},
+		"1080/tcp": bindingsParaPorta(cfg, cfg.SocksPort),
+		"8081/tcp": {{HostIP: "0.0.0.0", HostPort: cfg.ApiPort}},
 	}
-	for _, porta := range portasDedicadas() {
-		chave := nat.Port(porta + "/tcp")
-		exposedPorts[chave] = struct{}{}
-		portBindings[chave] = bindingsParaPorta(d.cfg, porta)
-	}
+	return exposedPorts, portBindings
+}
+
+// CriaBalanceador sobe o balanceador na rede do projeto, publicando
+// SOCKS_PORT e API_PORT no host.
+func (d *Docker) CriaBalanceador(ctx context.Context) error {
+	exposedPorts, portBindings := portasDoBalanceador(d.cfg)
 
 	cfg := &container.Config{
 		Image:        d.cfg.BalancerImage,

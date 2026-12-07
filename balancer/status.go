@@ -129,18 +129,16 @@ func novoMux(gerenciador *GerenciadorPools, historico *HistoricoConexoes, metric
 				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
+			// Um campo "porta" enviado por um controlador antigo é ignorado: a
+			// porta dedicada foi removida.
 			var pedido struct {
 				Enderecos []string `json:"enderecos"`
-				Porta     string   `json:"porta"`
 			}
 			if err := json.Unmarshal(corpo, &pedido); err != nil {
 				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
-			if err := gerenciador.Sincroniza(token, pedido.Enderecos, pedido.Porta); err != nil {
-				http.Error(w, err.Error(), http.StatusInternalServerError)
-				return
-			}
+			gerenciador.Sincroniza(token, pedido.Enderecos)
 			w.WriteHeader(http.StatusNoContent)
 		case http.MethodDelete:
 			gerenciador.Remove(token)

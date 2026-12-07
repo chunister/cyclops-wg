@@ -2,8 +2,10 @@ package main
 
 import (
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -18,7 +20,7 @@ func novoServidorComSegredo(t *testing.T, segredo string) (*httptest.Server, *Ge
 	t.Helper()
 	historico := NovoHistorico(5)
 	metricas := NovoMetricas()
-	g := NovoGerenciadorPools(time.Second, historico, metricas)
+	g := NovoGerenciadorPools()
 	srv := httptest.NewServer(novoMux(g, historico, metricas, segredo))
 	t.Cleanup(srv.Close)
 	return srv, g
@@ -56,9 +58,7 @@ func corpoDe(t *testing.T, resp *http.Response) string {
 func TestStatusNaoVazaToken(t *testing.T) {
 	srv, g := novoServidorDeTeste(t)
 	const token = "token-secreto-do-operador"
-	if err := g.Sincroniza(token, []string{"172.18.0.3:1090"}, ""); err != nil {
-		t.Fatal(err)
-	}
+	g.Sincroniza(token, []string{"172.18.0.3:1090"})
 
 	resp, err := http.Get(srv.URL + "/status")
 	if err != nil {
@@ -78,8 +78,8 @@ func TestStatusNaoVazaToken(t *testing.T) {
 // token: o campo "pool" é um identificador curto derivado dele.
 func TestStatusDistingueOsPoolsSemToken(t *testing.T) {
 	srv, g := novoServidorDeTeste(t)
-	g.Sincroniza("token-da-ana", []string{"a:1090"}, "")
-	g.Sincroniza("token-do-bruno", []string{"b:1090"}, "")
+	g.Sincroniza("token-da-ana", []string{"a:1090"})
+	g.Sincroniza("token-do-bruno", []string{"b:1090"})
 
 	resp, err := http.Get(srv.URL + "/status")
 	if err != nil {
@@ -157,5 +157,29 @@ func TestSemSegredoRecusaEscritaMasPermiteLeitura(t *testing.T) {
 	}
 	if g.Pool("invasor") != nil {
 		t.Fatal("o PUT recusado não deveria ter criado o pool")
+	}
+}
+
+// A porta dedicada foi removida: um PUT que ainda mande "porta" (de um
+// controlador antigo, por exemplo) é aceito, mas não pode abrir listener
+// nenhum. Todo acesso passa pela porta compartilhada, com token.
+func TestPutIgnoraPortaEnaoAbreListener(t *testing.T) {
+	// escolhe uma porta livre e a devolve ao sistema
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	porta := strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)
+	ln.Close()
+
+	srv, _ := novoServidorComSegredo(t, "segredo")
+	corpo := `{"enderecos":["a:1090"],"porta":"` + porta + `"}`
+	if c := pede(t, http.MethodPut, srv.URL+"/pools/tok", "segredo", corpo); c != http.StatusNoContent {
+		t.Fatalf("PUT esperava 204, veio %d", c)
+	}
+
+	if conn, err := net.DialTimeout("tcp", "127.0.0.1:"+porta, 500*time.Millisecond); err == nil {
+		conn.Close()
+		t.Fatalf("a porta %s está escutando: a porta dedicada deveria ter sido removida", porta)
 	}
 }
