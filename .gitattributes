@@ -1,0 +1,9 @@
+# Fim de linha: LF no repositório e na cópia de trabalho, em qualquer sistema.
+# Sem isso, o Git do Windows (core.autocrlf=true) pode gravar CRLF nos
+# scripts, e um "#!/bin/sh\r" quebra dentro do container Linux e no macOS.
+* text=auto eol=lf
+*.sh text eol=lf
+*.go text eol=lf
+Dockerfile* text eol=lf
+*.png binary
+*.jpg binary
