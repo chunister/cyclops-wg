@@ -43,6 +43,8 @@ type Controlador struct {
 	tokens   *TokenStore
 	usuarios *UserStore    // acessos SSH criados pela página de admin (users.json)
 	contas   ContasSistema // nil fora de Linux/root: criar, trocar chave e remover viram 501
+	eventos  *AnelDeLog    // últimas linhas do log, pro dashboard web; nil nos testes
+	inicio   time.Time     // quando o controlador subiu, pro uptime do dashboard
 
 	mu            sync.Mutex
 	pools         map[string]*PoolOperador // token -> pool do operador
@@ -102,6 +104,8 @@ func main() {
 		catalogo: catalogo,
 		tokens:   AbreTokens(cfg.TokensFile),
 		usuarios: AbreUsuarios(cfg.UsersFile),
+		eventos:  NovoAnelDeLog(500),
+		inicio:   time.Now(),
 		pools:    map[string]*PoolOperador{},
 	}
 	// Criar contas do sistema exige Linux e root; fora disso a página só lista.
@@ -141,7 +145,7 @@ func main() {
 	}
 
 	if !cfg.Dashboard {
-		destinos := []io.Writer{os.Stderr}
+		destinos := []io.Writer{os.Stderr, ctrl.eventos}
 		if arquivo, ok := abreArquivoDeLog(cfg.LogFile); ok {
 			defer arquivo.Close()
 			destinos = append(destinos, arquivo)
@@ -159,7 +163,7 @@ func main() {
 	inicio := time.Now()
 	dash := NovoDashboard(cfg.PrefsFile)
 	dash.DefinirEnderecoEscuta(cfg.SocksBindIP, cfg.SocksPort)
-	destinos := []io.Writer{dash}
+	destinos := []io.Writer{dash, ctrl.eventos}
 	if arquivo, ok := abreArquivoDeLog(cfg.LogFile); ok {
 		defer arquivo.Close()
 		destinos = append(destinos, arquivo)
