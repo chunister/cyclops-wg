@@ -29,3 +29,4 @@ controller/latencia.json
 controller/dashboard-prefs.json
 controller/controller.log
 controller/tokens.json
+controller/users.json

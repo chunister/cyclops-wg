@@ -100,7 +100,7 @@ func TestEspecificacaoBateComAsRotasDoControlador(t *testing.T) {
 
 	re := regexp.MustCompile(`mux\.HandleFunc\("([^"]+)"`)
 	registradas := map[string]bool{}
-	for _, arq := range []string{"main.go", "poolsapi.go", "tokensapi.go"} {
+	for _, arq := range []string{"main.go", "poolsapi.go", "tokensapi.go", "usuariosapi.go"} {
 		src, err := os.ReadFile(arq)
 		if err != nil {
 			t.Fatal(err)
@@ -124,7 +124,7 @@ func TestEspecificacaoBateComAsRotasDoControlador(t *testing.T) {
 	srv := novoControladorComPool(t, bal.URL)
 	for rota, metodos := range e.Paths {
 		for metodo := range metodos {
-			status, _, _ := pegaSemCredencial(t, strings.ToUpper(metodo), srv.URL+strings.ReplaceAll(rota, "{id}", "x"))
+			status, _, _ := pegaSemCredencial(t, strings.ToUpper(metodo), srv.URL+reParametro.ReplaceAllString(rota, "x"))
 			if status == http.StatusNotFound || status == http.StatusMethodNotAllowed {
 				t.Errorf("%s %s está documentado mas o controlador respondeu %d", strings.ToUpper(metodo), rota, status)
 			}
@@ -134,6 +134,9 @@ func TestEspecificacaoBateComAsRotasDoControlador(t *testing.T) {
 
 // prefixoDaRota converte um caminho com parâmetro da especificação
 // ("/admin/tokens/{id}") no padrão registrado no mux ("/admin/tokens/").
+// reParametro casa um parâmetro de caminho da especificação, como {id} ou {usuario}.
+var reParametro = regexp.MustCompile(`\{[^}]+\}`)
+
 func prefixoDaRota(rota string) string {
 	if i := strings.Index(rota, "{"); i >= 0 {
 		return rota[:i]

@@ -920,6 +920,429 @@
           }
         }
       }
+    },
+    "/admin/usuarios": {
+      "get": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Lista os usuários SSH, com a idade da chave",
+        "security": [
+          {
+            "admin": []
+          }
+        ],
+        "description": "Mostra descrição, fingerprint, data e idade da chave com a faixa de alerta, e se o operador tem pool. **Nunca mostra chave privada nem o valor do token.**",
+        "responses": {
+          "200": {
+            "description": "Usuários criados pela página de admin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "usuario": {
+                        "type": "string",
+                        "example": "cyc-ana"
+                      },
+                      "descricao": {
+                        "type": "string",
+                        "example": "scraping de preços, notebook da Ana"
+                      },
+                      "operador": {
+                        "type": "string",
+                        "description": "rótulo do token associado; vazio se o token foi revogado"
+                      },
+                      "token_id": {
+                        "type": "string"
+                      },
+                      "fingerprint": {
+                        "type": "string",
+                        "example": "SHA256:..."
+                      },
+                      "chave_criada_em": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "idade_dias": {
+                        "type": "integer",
+                        "description": "dias completos desde a criação ou a última troca da chave"
+                      },
+                      "faixa": {
+                        "type": "string",
+                        "enum": [
+                          "ok",
+                          "atencao",
+                          "rotacionar"
+                        ],
+                        "description": "`ok` de 0 a 30 dias, `atencao` de 31 a 60, `rotacionar` a partir de 61"
+                      },
+                      "pool": {
+                        "type": "boolean"
+                      }
+                    }
+                  }
+                },
+                "example": [
+                  {
+                    "usuario": "cyc-ana",
+                    "descricao": "scraping de preços",
+                    "operador": "ana",
+                    "token_id": "9ef16f76074836ee",
+                    "fingerprint": "SHA256:abc",
+                    "chave_criada_em": "2026-12-08T10:00:00Z",
+                    "idade_dias": 0,
+                    "faixa": "ok",
+                    "pool": true
+                  }
+                ]
+              }
+            }
+          },
+          "401": {
+            "description": "ADMIN_TOKEN ausente ou inválido (o token de operador não vale aqui)",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "sem ADMIN_TOKEN configurado, o endpoint fica desabilitado",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Cria um usuário SSH só de túnel, com token e chave",
+        "security": [
+          {
+            "admin": []
+          }
+        ],
+        "description": "Cria, de uma vez: a conta `cyc-<nome>` no sistema (sem shell, sem senha, só túnel para o proxy e a API), o token do operador (rótulo = `nome`) e o par de chaves ed25519. Se qualquer etapa falhar, o que já foi criado é desfeito. **A chave privada aparece só nesta resposta**: copie e entregue pelo canal seguro. O servidor não a guarda (só a pública), então não há como consultá-la depois, só gerar outra com `POST /admin/usuarios/{usuario}/chave`. O token também aparece só aqui. Exige Linux e o controlador rodando como root.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "nome"
+                ],
+                "properties": {
+                  "nome": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]{0,23}$",
+                    "description": "vira a conta `cyc-<nome>` e o rótulo do token; único"
+                  },
+                  "descricao": {
+                    "type": "string",
+                    "maxLength": 200,
+                    "description": "texto livre, ex.: para qual operação o acesso se destina"
+                  }
+                }
+              },
+              "example": {
+                "nome": "ana",
+                "descricao": "scraping de preços"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Usuário, token e chave criados",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "usuario": {
+                      "type": "string"
+                    },
+                    "descricao": {
+                      "type": "string"
+                    },
+                    "token_id": {
+                      "type": "string"
+                    },
+                    "token": {
+                      "type": "string"
+                    },
+                    "chave_privada": {
+                      "type": "string",
+                      "description": "PEM OpenSSH; salve como arquivo com permissão 600"
+                    },
+                    "fingerprint": {
+                      "type": "string"
+                    },
+                    "chave_criada_em": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "nome ou descrição inválidos, ou corpo que não é JSON",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "ADMIN_TOKEN ausente ou inválido (o token de operador não vale aqui)",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "sem ADMIN_TOKEN configurado, o endpoint fica desabilitado",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "já existe usuário ou token com esse nome",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "o sistema não conseguiu criar a conta; nada ficou criado",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "indisponível: exige Linux e o controlador rodando como root",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/usuarios/{usuario}": {
+      "delete": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Remove um usuário SSH",
+        "security": [
+          {
+            "admin": []
+          }
+        ],
+        "description": "Apaga a conta e o home no sistema (derrubando sessões abertas), revoga o token associado, derruba o pool do operador e apaga o registro. Só remove usuários criados por esta API. Se o sistema falhar ao apagar a conta, nada mais é apagado e dá para tentar de novo.",
+        "parameters": [
+          {
+            "name": "usuario",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "o `usuario` que `GET /admin/usuarios` devolve, ex.: `cyc-ana`"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Usuário, token e pool removidos"
+          },
+          "401": {
+            "description": "ADMIN_TOKEN ausente ou inválido (o token de operador não vale aqui)",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "sem ADMIN_TOKEN configurado, o endpoint fica desabilitado",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "não existe usuário com esse nome (criado por esta API)",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "o sistema não conseguiu remover a conta",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "indisponível: exige Linux e root",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/usuarios/{usuario}/chave": {
+      "post": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Gera uma chave nova para o usuário, sem recriá-lo",
+        "security": [
+          {
+            "admin": []
+          }
+        ],
+        "description": "Troca só a chave pública da conta; usuário, descrição e token continuam. A chave antiga deixa de valer na hora e a idade da chave volta a 0. **A chave privada aparece só nesta resposta**: copie e entregue pelo canal seguro. O servidor não a guarda (só a pública), então não há como consultá-la depois, só gerar outra com `POST /admin/usuarios/{usuario}/chave`.",
+        "parameters": [
+          {
+            "name": "usuario",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "o `usuario` que `GET /admin/usuarios` devolve, ex.: `cyc-ana`"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Chave trocada",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "usuario": {
+                      "type": "string"
+                    },
+                    "chave_privada": {
+                      "type": "string"
+                    },
+                    "fingerprint": {
+                      "type": "string"
+                    },
+                    "chave_criada_em": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "ADMIN_TOKEN ausente ou inválido (o token de operador não vale aqui)",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "sem ADMIN_TOKEN configurado, o endpoint fica desabilitado",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "não existe usuário com esse nome",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "o sistema não conseguiu trocar a chave; a antiga continua valendo",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "indisponível: exige Linux e root",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   }
 }

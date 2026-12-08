@@ -211,6 +211,30 @@ curl -s -X DELETE http://127.0.0.1:9090/admin/tokens/9ef16f76074836ee -H "Author
 - **Página de administração:** `http://127.0.0.1:9090/admin/` (pelo túnel). Mostra a lista de tokens e permite criar e revogar. Cole o `ADMIN_TOKEN` para entrar: ele fica só na memória da aba (nada é gravado no navegador) e some ao recarregar ou clicar em "Sair". O token criado aparece uma única vez, com os comandos prontos para o operador. A revogação pede um segundo clique de confirmação. A página sai com CSP fechada (sem script inline, sem recurso externo, sem poder ser embutida em outro site) e sem cache, e todo dado entra por `textContent`, nunca como HTML.
 - A gravação é atômica e relê o arquivo a cada vez, então tokens criados pelo `add-token.sh` não se perdem. Se o `tokens.json` estiver corrompido, a API recusa gravar (`500`) em vez de sobrescrevê-lo.
 
+### `/admin/usuarios`: usuários SSH só de túnel
+
+O admin cria, pela API ou pela página, o acesso SSH do operador já com o token dele. Só o `ADMIN_TOKEN` vale (sem ele: `403`). Criar, trocar chave e remover exigem Linux e o controlador rodando como root; fora disso essas três rotas respondem `501` e só a listagem funciona.
+
+```bash
+# Cria o usuário cyc-ana + o token "ana" + o par de chaves. Chave privada e token só aparecem aqui
+curl -s -X POST http://127.0.0.1:9090/admin/usuarios -H "Authorization: Bearer SEU_ADMIN_TOKEN"   -d '{"nome": "ana", "descricao": "scraping de preços"}'
+
+# Lista: descrição, idade da chave e faixa (ok 0-30 dias, atencao 31-60, rotacionar 61+); nunca segredos
+curl -s http://127.0.0.1:9090/admin/usuarios -H "Authorization: Bearer SEU_ADMIN_TOKEN"
+
+# Gera chave nova sem recriar o usuário (a antiga deixa de valer na hora)
+curl -s -X POST http://127.0.0.1:9090/admin/usuarios/cyc-ana/chave -H "Authorization: Bearer SEU_ADMIN_TOKEN"
+
+# Remove: apaga a conta, revoga o token e derruba o pool
+curl -s -X DELETE http://127.0.0.1:9090/admin/usuarios/cyc-ana -H "Authorization: Bearer SEU_ADMIN_TOKEN"
+```
+
+- **A chave privada é gerada no servidor, entregue uma única vez e não é guardada** (só a pública vai para o `authorized_keys`, e só a data e o fingerprint para o `users.json`). Perdeu? Gere outra.
+- O nome vira a conta `cyc-<nome>` e o rótulo do token (`a-z`, `0-9` e hífen, até 24 caracteres). O controlador só remove ou troca a chave de contas que ele mesmo criou.
+- A conta não tem shell nem senha, e só abre túnel para o proxy e a API: `Match User` no sshd (um arquivo por usuário em `/etc/ssh/sshd_config.d/`, validado com `sshd -t` antes de recarregar) e, por dentro, `restrict,port-forwarding,permitopen=...` no `authorized_keys`. A chave só é instalada depois que as restrições estão ativas.
+- Se uma etapa falha, o que já foi criado é desfeito (token, config, conta).
+- `users.json` (`USERS_FILE`, 0600, ignorado pelo git) guarda usuário, descrição, data da chave, fingerprint e id do token.
+
 ### `GET /next`
 
 Prevê qual gateway (e IP de saída), **dentro do pool do token autenticado**, vai atender a próxima conexão feita por esse pool, sem consumir essa vez do round-robin (é só uma espiada, não afeta a escolha de ninguém).
