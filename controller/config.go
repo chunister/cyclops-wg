@@ -44,6 +44,7 @@ type Config struct {
 	AdminToken           string // token do admin: GET /status, /status/ips e POST /rotate (de todos os pools); vazio desliga esses endpoints
 	InternalToken        string // segredo entre controlador e balanceador (X-Internal-Token); gerado a cada subida se não vier de INTERNAL_TOKEN
 	TokensFile           string // tokens de operador (usuário/senha SOCKS5 e "Authorization: Bearer") geridos por scripts/add-token.sh
+	UsersFile            string // acessos SSH só de túnel criados pela página de admin (descrição, idade da chave); nunca guarda chave privada
 }
 
 // diretorioExecutavel devolve a pasta onde o binário compilado do
@@ -114,6 +115,7 @@ func carregaConfig() Config {
 		AdminToken:           env("ADMIN_TOKEN", ""),
 		InternalToken:        env("INTERNAL_TOKEN", ""),
 		TokensFile:           resolveRelativo(exeDir, env("TOKENS_FILE", "./tokens.json")),
+		UsersFile:            resolveRelativo(exeDir, env("USERS_FILE", "./users.json")),
 	}
 }
 

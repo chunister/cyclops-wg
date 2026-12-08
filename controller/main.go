@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"runtime"
 	"sync"
 	"time"
 )
@@ -40,6 +41,8 @@ type Controlador struct {
 	latencia *LatenciaCatalogo // nil se LATENCY_TOP_SERVERS=0 (filtro desligado)
 	catalogo []string
 	tokens   *TokenStore
+	usuarios *UserStore    // acessos SSH criados pela página de admin (users.json)
+	contas   ContasSistema // nil fora de Linux/root: criar, trocar chave e remover viram 501
 
 	mu            sync.Mutex
 	pools         map[string]*PoolOperador // token -> pool do operador
@@ -98,7 +101,14 @@ func main() {
 		latencia: latencia,
 		catalogo: catalogo,
 		tokens:   AbreTokens(cfg.TokensFile),
+		usuarios: AbreUsuarios(cfg.UsersFile),
 		pools:    map[string]*PoolOperador{},
+	}
+	// Criar contas do sistema exige Linux e root; fora disso a página só lista.
+	if runtime.GOOS == "linux" && os.Geteuid() == 0 {
+		ctrl.contas = NovasContasLinux([]string{"127.0.0.1:" + cfg.SocksPort, "127.0.0.1:" + cfg.ControllerPort})
+	} else {
+		log.Print(T("log_users_unavailable"))
 	}
 
 	if cfg.LatencyTopServers > 0 {
@@ -378,6 +388,7 @@ func (c *Controlador) novoMux(ctx context.Context) *http.ServeMux {
 
 	c.registraRotasPools(mux, ctx)
 	c.registraRotasDeTokens(mux, ctx)
+	c.registraRotasDeUsuarios(mux, ctx)
 	registraPaginaDeAdmin(mux)
 	registraDocs(mux)
 	return mux
