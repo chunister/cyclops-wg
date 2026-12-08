@@ -25,6 +25,12 @@
     </section>
 
     <section id="painel" hidden>
+      <nav id="abas" aria-label="Seções">
+        <button id="tab-tokens" type="button" class="aba ativa" aria-pressed="true">Tokens</button>
+        <button id="tab-usuarios" type="button" class="aba" aria-pressed="false">Usuários SSH</button>
+      </nav>
+
+      <div id="aba-tokens">
       <h2>Criar token de operador</h2>
       <form id="form-novo" autocomplete="off">
         <label for="operador">Rótulo do operador (único, até 64 caracteres)</label>
@@ -48,6 +54,47 @@
         <tbody id="lista"></tbody>
       </table>
       <p id="vazio" hidden>Nenhum token ainda.</p>
+      </div>
+
+      <div id="aba-usuarios" hidden>
+        <h2>Criar usuário SSH</h2>
+        <p>Cria, de uma vez, a conta SSH só de túnel (sem shell), o token do operador e a chave. O nome vira <code>cyc-&lt;nome&gt;</code> e também o rótulo do token.</p>
+        <form id="form-usuario" autocomplete="off">
+          <label for="usuario-nome">Nome (a-z, 0-9 e hífen, até 24 caracteres)</label>
+          <input id="usuario-nome" type="text" maxlength="24" pattern="[a-z][a-z0-9\-]{0,23}" autocomplete="off" spellcheck="false" required>
+          <label for="usuario-descricao">Descrição (até 200 caracteres): para qual operação é este acesso?</label>
+          <input id="usuario-descricao" type="text" maxlength="200" autocomplete="off">
+          <button type="submit">Criar usuário SSH</button>
+        </form>
+
+        <div id="usuario-criado" class="aviso" hidden>
+          <h3>Usuário <span id="usuario-criado-nome"></span> criado</h3>
+          <p><strong>Esta é a única vez que a chave privada e o token aparecem.</strong> O servidor não guarda a chave privada. Copie agora e entregue ao operador por um canal seguro. Se perder, gere uma chave nova.</p>
+          <h4>Chave privada</h4>
+          <pre id="usuario-chave"></pre>
+          <button id="copiar-chave" type="button">Copiar chave</button>
+          <div id="usuario-token-bloco">
+            <h4>Token</h4>
+            <pre id="usuario-token"></pre>
+            <button id="copiar-usuario-token" type="button">Copiar token</button>
+          </div>
+          <h4>Como o operador conecta</h4>
+          <pre id="usuario-passos"></pre>
+          <button id="fechar-usuario-criado" type="button">Já copiei, fechar</button>
+        </div>
+
+        <h2>Usuários SSH</h2>
+        <p class="legenda">Idade da chave:
+          <span class="faixa faixa-ok">0 a 30 dias</span>
+          <span class="faixa faixa-atencao">31 a 60 dias</span>
+          <span class="faixa faixa-rotacionar">61 dias ou mais</span>
+        </p>
+        <table id="tabela-usuarios">
+          <thead><tr><th>Usuário</th><th>Descrição</th><th>Chave</th><th>Pool</th><th></th></tr></thead>
+          <tbody id="lista-usuarios"></tbody>
+        </table>
+        <p id="vazio-usuarios" hidden>Nenhum usuário SSH ainda.</p>
+      </div>
     </section>
 
     <p id="mensagem" role="status" aria-live="polite"></p>

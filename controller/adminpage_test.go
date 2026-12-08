@@ -89,3 +89,36 @@ func TestJSDaPaginaDeAdminNaoGravaNemInterpretaHTML(t *testing.T) {
 		t.Error("as chamadas à API deveriam pedir cache: 'no-store'")
 	}
 }
+
+// A aba de usuários SSH existe, fala com /admin/usuarios, e a idade da chave
+// aparece em faixas de cor (verde, amarelo, vermelho) que também têm texto,
+// pra quem não distingue cores.
+func TestPaginaDeAdminTemAbaDeUsuariosComFaixasDeIdade(t *testing.T) {
+	leia := func(arq string) string {
+		b, err := os.ReadFile(arq)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	html, js, css := leia("admin/index.html"), leia("admin/admin.js"), leia("admin/admin.css")
+	for _, id := range []string{"aba-tokens", "aba-usuarios", "form-usuario", "usuario-nome", "usuario-descricao", "lista-usuarios", "usuario-criado", "usuario-chave", "usuario-token"} {
+		if !strings.Contains(html, `id="`+id+`"`) {
+			t.Errorf("index.html sem o elemento #%s", id)
+		}
+	}
+	for _, quero := range []string{"/admin/usuarios", "/chave", "chave_privada", "idade_dias", "fechaUsuarioCriado", "faixa-ok", "faixa-atencao", "faixa-rotacionar"} {
+		if !strings.Contains(js, quero) {
+			t.Errorf("admin.js deveria conter %q", quero)
+		}
+	}
+	for _, classe := range []string{".faixa-ok", ".faixa-atencao", ".faixa-rotacionar"} {
+		if !strings.Contains(css, classe) {
+			t.Errorf("admin.css deveria definir %s", classe)
+		}
+	}
+	// Nada de log no console: a chave privada e os tokens passam por aqui.
+	if strings.Contains(js, "console.") {
+		t.Error("admin.js não pode escrever no console")
+	}
+}

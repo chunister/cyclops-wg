@@ -23,3 +23,17 @@ pre { padding: .6rem .8rem; border: 1px solid var(--borda); border-radius: 6px; 
 #mensagem { min-height: 1.5rem; margin-top: 1rem; }
 #mensagem.erro { color: var(--perigo); }
 [hidden] { display: none !important; }
+#abas { margin-top: .75rem; border-bottom: 1px solid var(--borda); }
+#abas .aba { margin: 0 .25rem 0 0; border-bottom-left-radius: 0; border-bottom-right-radius: 0; border-bottom: 0; }
+#abas .aba.ativa { background: var(--destaque); color: #fff; border-color: var(--destaque); }
+.legenda { font-size: .85rem; opacity: .8; }
+/* Idade da chave: a cor é reforçada por texto no próprio selo (nunca só cor). */
+.faixa { display: inline-block; padding: .1rem .55rem; border-radius: 999px; border: 1px solid; font-size: .85rem; white-space: nowrap; }
+.faixa-ok { color: #166534; background: #dcfce7; border-color: #16a34a; }
+.faixa-atencao { color: #854d0e; background: #fef08a; border-color: #ca8a04; }
+.faixa-rotacionar { color: #991b1b; background: #fee2e2; border-color: #dc2626; }
+@media (prefers-color-scheme: dark) {
+  .faixa-ok { color: #bbf7d0; background: #14532d; border-color: #22c55e; }
+  .faixa-atencao { color: #fef08a; background: #713f12; border-color: #eab308; }
+  .faixa-rotacionar { color: #fecaca; background: #7f1d1d; border-color: #ef4444; }
+}
