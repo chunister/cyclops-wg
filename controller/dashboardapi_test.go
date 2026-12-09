@@ -13,20 +13,22 @@ import (
 )
 
 type gatewayJSON struct {
-	Nome       string `json:"nome"`
-	Operador   string `json:"operador"`
-	Papel      string `json:"papel"`
-	Servidor   string `json:"servidor"`
-	PaisCodigo string `json:"pais_codigo"`
-	Pais       string `json:"pais"`
-	Cidade     string `json:"cidade"`
-	IP         string `json:"ip"`
-	IPSaida    string `json:"ip_saida"`
-	PingMs     int64  `json:"ping_ms"`
-	PingFaixa  string `json:"ping_faixa"`
-	Falhas     int    `json:"falhas"`
-	TrocaHaS   int64  `json:"troca_ha_s"`
-	Estado     string `json:"estado"`
+	Nome       string   `json:"nome"`
+	Operador   string   `json:"operador"`
+	Papel      string   `json:"papel"`
+	Servidor   string   `json:"servidor"`
+	PaisCodigo string   `json:"pais_codigo"`
+	Pais       string   `json:"pais"`
+	Cidade     string   `json:"cidade"`
+	Lat        *float64 `json:"lat"`
+	Lon        *float64 `json:"lon"`
+	IP         string   `json:"ip"`
+	IPSaida    string   `json:"ip_saida"`
+	PingMs     int64    `json:"ping_ms"`
+	PingFaixa  string   `json:"ping_faixa"`
+	Falhas     int      `json:"falhas"`
+	TrocaHaS   int64    `json:"troca_ha_s"`
+	Estado     string   `json:"estado"`
 }
 
 type retratoJSON struct {
@@ -167,6 +169,13 @@ func TestDashboardEstadoPingELocalDeCadaGateway(t *testing.T) {
 	if g := por["gw-10"]; g.PaisCodigo != "USA" || g.Pais != "United States" || g.Cidade != "New York" || g.IPSaida != "203.0.113.9" || g.Operador != "ana" || g.Papel != papelAtivo {
 		t.Errorf("gw-10: %+v", g)
 	}
+	// Posição aproximada do país, pra o mapa; sem país conhecido, sem posição.
+	if g := por["gw-10"]; g.Lat == nil || g.Lon == nil || *g.Lat < 24 || *g.Lat > 50 || *g.Lon > -66 || *g.Lon < -125 {
+		t.Errorf("gw-10 deveria ter posição dentro dos EUA: %+v", g)
+	}
+	if g := por["gw-5"]; g.Lat != nil || g.Lon != nil {
+		t.Errorf("gw-5 (nome fora do padrão) não deve ter posição: %+v", g)
+	}
 	if g := por["gw-10"]; g.TrocaHaS < 119 || g.TrocaHaS > 130 {
 		t.Errorf("troca_ha_s = %d, esperava cerca de 120", g.TrocaHaS)
 	}
@@ -269,5 +278,22 @@ func TestEstadoDoSlot(t *testing.T) {
 		if got := faixaDePing(ms); got != quer {
 			t.Errorf("ping %d: faixa %q, esperava %q", ms, got, quer)
 		}
+	}
+}
+
+// Todo país do catálogo precisa de posição no mapa, senão o gateway some dele.
+func TestTodoPaisDoCatalogoTemPosicao(t *testing.T) {
+	for cod := range nomesDePaises {
+		pos, ok := posicaoDoPais(cod)
+		if !ok {
+			t.Errorf("país %q sem posição", cod)
+			continue
+		}
+		if pos[0] < -90 || pos[0] > 90 || pos[1] < -180 || pos[1] > 180 {
+			t.Errorf("país %q com posição fora do mundo: %v", cod, pos)
+		}
+	}
+	if _, ok := posicaoDoPais("xxx"); ok {
+		t.Error("país desconhecido não deveria ter posição")
 	}
 }

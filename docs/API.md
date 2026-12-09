@@ -244,7 +244,7 @@ curl -s http://127.0.0.1:9090/admin/dashboard -H "Authorization: Bearer SEU_ADMI
 ```
 
 - `uptime_s`, `resumo` (`ativos_ok`/`ativos`, `reservas_ok`/`reservas`, com a mesma conta do terminal), `recursos` (`cpu_pct`, `ram_*`, `up_bps`, `down_bps`), `gateways`, `conexoes` e `eventos` (últimas linhas do log).
-- Cada gateway traz operador, papel, servidor, país e cidade (vazios se o nome do servidor fugir do padrão), IP interno, IP de saída, `ping_ms` com `ping_faixa` (`sem_medida`, `ok`, `atencao`, `ruim`), `falhas`, `troca_ha_s` (`-1` se nunca trocou) e `estado` (`saudavel`, `degradado`, `falhando`, `reparando`). Ordem: ativos antes das reservas, pelo número do gateway.
+- Cada gateway traz operador, papel, servidor, país e cidade (vazios se o nome do servidor fugir do padrão), `lat` e `lon` aproximadas do país (para o mapa; ausentes se o país não for conhecido), IP interno, IP de saída, `ping_ms` com `ping_faixa` (`sem_medida`, `ok`, `atencao`, `ruim`), `falhas`, `troca_ha_s` (`-1` se nunca trocou) e `estado` (`saudavel`, `degradado`, `falhando`, `reparando`). Ordem: ativos antes das reservas, pelo número do gateway.
 - Em cada conexão o IP de saída e o operador vêm do gateway usado. Sem IP gravado na conexão, vale o IP de saída atual do gateway.
 - Se o balanceador estiver fora do ar, o retrato continua saindo, com `conexoes` vazia e a taxa de rede em 0. Nada de token aparece na resposta.
 - `cpu_pct` e as taxas de rede são calculadas entre duas consultas (a primeira dá 0), com intervalo mínimo de 0,5 s entre leituras.

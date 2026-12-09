@@ -37,20 +37,22 @@ func faixaDePing(ms int64) string {
 }
 
 type gatewayDoRetrato struct {
-	Nome       string `json:"nome"`
-	Operador   string `json:"operador"`
-	Papel      string `json:"papel"`
-	Servidor   string `json:"servidor"`
-	PaisCodigo string `json:"pais_codigo"`
-	Pais       string `json:"pais"`
-	Cidade     string `json:"cidade"`
-	IP         string `json:"ip"`
-	IPSaida    string `json:"ip_saida"`
-	PingMs     int64  `json:"ping_ms"`
-	PingFaixa  string `json:"ping_faixa"`
-	Falhas     int    `json:"falhas"`
-	TrocaHaS   int64  `json:"troca_ha_s"` // -1 se nunca foi trocado
-	Estado     string `json:"estado"`
+	Nome       string   `json:"nome"`
+	Operador   string   `json:"operador"`
+	Papel      string   `json:"papel"`
+	Servidor   string   `json:"servidor"`
+	PaisCodigo string   `json:"pais_codigo"`
+	Pais       string   `json:"pais"`
+	Cidade     string   `json:"cidade"`
+	Lat        *float64 `json:"lat,omitempty"` // posição aproximada do país, pro mapa
+	Lon        *float64 `json:"lon,omitempty"`
+	IP         string   `json:"ip"`
+	IPSaida    string   `json:"ip_saida"`
+	PingMs     int64    `json:"ping_ms"`
+	PingFaixa  string   `json:"ping_faixa"`
+	Falhas     int      `json:"falhas"`
+	TrocaHaS   int64    `json:"troca_ha_s"` // -1 se nunca foi trocado
+	Estado     string   `json:"estado"`
 }
 
 type conexaoDoRetrato struct {
@@ -128,12 +130,16 @@ func (c *Controlador) retrato(agora time.Time) retratoDoDashboard {
 			troca = int64(agora.Sub(s.UltimaTroca).Seconds())
 		}
 		codigo, pais, cidade := localDoServidor(s.Servidor)
-		r.Gateways = append(r.Gateways, gatewayDoRetrato{
+		g := gatewayDoRetrato{
 			Nome: s.Nome, Operador: s.Operador, Papel: s.Papel, Servidor: s.Servidor,
 			PaisCodigo: codigo, Pais: pais, Cidade: cidade, IP: s.IP, IPSaida: s.IPSaida,
 			PingMs: s.PingMs, PingFaixa: faixaDePing(s.PingMs), Falhas: s.Falhas,
 			TrocaHaS: troca, Estado: estadoDoSlot(s),
-		})
+		}
+		if pos, ok := posicaoDoPais(codigo); ok {
+			g.Lat, g.Lon = &pos[0], &pos[1]
+		}
+		r.Gateways = append(r.Gateways, g)
 		ipSaida[s.IP] = s.IPSaida
 		operador[s.IP] = s.Operador
 	}

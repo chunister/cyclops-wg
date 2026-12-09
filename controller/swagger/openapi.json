@@ -1442,6 +1442,14 @@
                             "type": "string",
                             "example": "New York"
                           },
+                          "lat": {
+                            "type": "number",
+                            "description": "latitude aproximada do país, pro mapa; ausente se o país não é conhecido"
+                          },
+                          "lon": {
+                            "type": "number",
+                            "description": "longitude aproximada do país, pro mapa; ausente se o país não é conhecido"
+                          },
                           "ip": {
                             "type": "string",
                             "description": "IP interno na rede Docker"
