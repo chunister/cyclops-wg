@@ -35,16 +35,17 @@ type Slot struct {
 }
 
 type Controlador struct {
-	cfg      Config
-	docker   *Docker
-	cooldown *Cooldown
-	latencia *LatenciaCatalogo // nil se LATENCY_TOP_SERVERS=0 (filtro desligado)
-	catalogo []string
-	tokens   *TokenStore
-	usuarios *UserStore    // acessos SSH criados pela página de admin (users.json)
-	contas   ContasSistema // nil fora de Linux/root: criar, trocar chave e remover viram 501
-	eventos  *AnelDeLog    // últimas linhas do log, pro dashboard web; nil nos testes
-	inicio   time.Time     // quando o controlador subiu, pro uptime do dashboard
+	cfg        Config
+	docker     *Docker
+	cooldown   *Cooldown
+	latencia   *LatenciaCatalogo // nil se LATENCY_TOP_SERVERS=0 (filtro desligado)
+	catalogo   []string
+	tokens     *TokenStore
+	usuarios   *UserStore    // acessos SSH criados pela página de admin (users.json)
+	contas     ContasSistema // nil fora de Linux/root: criar, trocar chave e remover viram 501
+	eventos    *AnelDeLog    // últimas linhas do log, pro dashboard web; nil nos testes
+	amostrador Amostrador    // taxas de CPU e rede do dashboard web
+	inicio     time.Time     // quando o controlador subiu, pro uptime do dashboard
 
 	mu            sync.Mutex
 	pools         map[string]*PoolOperador // token -> pool do operador
@@ -393,6 +394,7 @@ func (c *Controlador) novoMux(ctx context.Context) *http.ServeMux {
 	c.registraRotasPools(mux, ctx)
 	c.registraRotasDeTokens(mux, ctx)
 	c.registraRotasDeUsuarios(mux, ctx)
+	c.registraRotaDoDashboard(mux, ctx)
 	registraPaginaDeAdmin(mux)
 	registraDocs(mux)
 	return mux

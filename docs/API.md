@@ -235,6 +235,20 @@ curl -s -X DELETE http://127.0.0.1:9090/admin/usuarios/cyc-ana -H "Authorization
 - Se uma etapa falha, o que já foi criado é desfeito (token, config, conta).
 - `users.json` (`USERS_FILE`, 0600, ignorado pelo git) guarda usuário, descrição, data da chave, fingerprint e id do token.
 
+### `GET /admin/dashboard`: retrato do painel
+
+Só o `ADMIN_TOKEN` vale (sem ele: `403`). Devolve num só JSON o que o dashboard do terminal mostra, para a aba Dashboard da página de admin consultar de tempos em tempos. Somente leitura, com `Cache-Control: no-store`.
+
+```bash
+curl -s http://127.0.0.1:9090/admin/dashboard -H "Authorization: Bearer SEU_ADMIN_TOKEN"
+```
+
+- `uptime_s`, `resumo` (`ativos_ok`/`ativos`, `reservas_ok`/`reservas`, com a mesma conta do terminal), `recursos` (`cpu_pct`, `ram_*`, `up_bps`, `down_bps`), `gateways`, `conexoes` e `eventos` (últimas linhas do log).
+- Cada gateway traz operador, papel, servidor, país e cidade (vazios se o nome do servidor fugir do padrão), IP interno, IP de saída, `ping_ms` com `ping_faixa` (`sem_medida`, `ok`, `atencao`, `ruim`), `falhas`, `troca_ha_s` (`-1` se nunca trocou) e `estado` (`saudavel`, `degradado`, `falhando`, `reparando`). Ordem: ativos antes das reservas, pelo número do gateway.
+- Em cada conexão o IP de saída e o operador vêm do gateway usado. Sem IP gravado na conexão, vale o IP de saída atual do gateway.
+- Se o balanceador estiver fora do ar, o retrato continua saindo, com `conexoes` vazia e a taxa de rede em 0. Nada de token aparece na resposta.
+- `cpu_pct` e as taxas de rede são calculadas entre duas consultas (a primeira dá 0), com intervalo mínimo de 0,5 s entre leituras.
+
 ### `GET /next`
 
 Prevê qual gateway (e IP de saída), **dentro do pool do token autenticado**, vai atender a próxima conexão feita por esse pool, sem consumir essa vez do round-robin (é só uma espiada, não afeta a escolha de ninguém).

@@ -1343,6 +1343,190 @@
           }
         }
       }
+    },
+    "/admin/dashboard": {
+      "get": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Retrato do dashboard (gateways, conexões, recursos, eventos)",
+        "security": [
+          {
+            "admin": []
+          }
+        ],
+        "description": "O mesmo que o dashboard do terminal mostra, num só JSON, para a aba Dashboard da página de admin. Somente leitura e sem cache. Sem o balanceador, `conexoes` vem vazia e a taxa de rede em 0. Nunca traz tokens.",
+        "responses": {
+          "200": {
+            "description": "Retrato atual",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "uptime_s": {
+                      "type": "integer"
+                    },
+                    "resumo": {
+                      "type": "object",
+                      "properties": {
+                        "ativos_ok": {
+                          "type": "integer"
+                        },
+                        "ativos": {
+                          "type": "integer"
+                        },
+                        "reservas_ok": {
+                          "type": "integer"
+                        },
+                        "reservas": {
+                          "type": "integer"
+                        }
+                      }
+                    },
+                    "recursos": {
+                      "type": "object",
+                      "properties": {
+                        "cpu_pct": {
+                          "type": "number"
+                        },
+                        "up_bps": {
+                          "type": "number"
+                        },
+                        "down_bps": {
+                          "type": "number"
+                        },
+                        "ram_pct": {
+                          "type": "number"
+                        },
+                        "ram_usado_gb": {
+                          "type": "number"
+                        },
+                        "ram_total_gb": {
+                          "type": "number"
+                        }
+                      }
+                    },
+                    "gateways": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "nome": {
+                            "type": "string",
+                            "example": "cyclops-gw-3"
+                          },
+                          "operador": {
+                            "type": "string"
+                          },
+                          "papel": {
+                            "type": "string",
+                            "enum": [
+                              "ativo",
+                              "reserva"
+                            ]
+                          },
+                          "servidor": {
+                            "type": "string",
+                            "example": "usa-new-york"
+                          },
+                          "pais_codigo": {
+                            "type": "string",
+                            "example": "USA"
+                          },
+                          "pais": {
+                            "type": "string",
+                            "example": "United States"
+                          },
+                          "cidade": {
+                            "type": "string",
+                            "example": "New York"
+                          },
+                          "ip": {
+                            "type": "string",
+                            "description": "IP interno na rede Docker"
+                          },
+                          "ip_saida": {
+                            "type": "string",
+                            "description": "IP público de saída; vazio até ser descoberto"
+                          },
+                          "ping_ms": {
+                            "type": "integer"
+                          },
+                          "ping_faixa": {
+                            "type": "string",
+                            "enum": [
+                              "sem_medida",
+                              "ok",
+                              "atencao",
+                              "ruim"
+                            ]
+                          },
+                          "falhas": {
+                            "type": "integer"
+                          },
+                          "troca_ha_s": {
+                            "type": "integer",
+                            "description": "segundos desde a última troca; -1 se nunca trocou"
+                          },
+                          "estado": {
+                            "type": "string",
+                            "enum": [
+                              "saudavel",
+                              "degradado",
+                              "falhando",
+                              "reparando"
+                            ]
+                          }
+                        }
+                      }
+                    },
+                    "conexoes": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "quando": {
+                            "type": "string",
+                            "example": "10:42:18"
+                          },
+                          "origem": {
+                            "type": "string"
+                          },
+                          "destino": {
+                            "type": "string"
+                          },
+                          "gateway": {
+                            "type": "string"
+                          },
+                          "ip_saida": {
+                            "type": "string"
+                          },
+                          "operador": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "eventos": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Token de admin inválido ou ausente"
+          },
+          "403": {
+            "description": "ADMIN_TOKEN não configurado"
+          }
+        }
+      }
     }
   }
 }

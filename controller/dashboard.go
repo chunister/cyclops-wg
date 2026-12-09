@@ -484,14 +484,14 @@ func preencheTabelaGateways(tabela *tview.Table, slots []*Slot, tema Tema) {
 
 	for i, s := range slots {
 		estado, cor := T("state_healthy"), tema.Saudavel
-		switch {
-		case s.EmReparo:
+		// degradado = conexão ok (sem falhas), mas lenta o bastante pra avisar
+		// sem tirar o gateway da rotação: isso quem decide é o HEALTH_FAILS.
+		switch estadoDoSlot(s) {
+		case "reparando":
 			estado, cor = T("state_repairing"), tema.Degradado
-		case s.Falhas > 0:
+		case "falhando":
 			estado, cor = T("state_failing"), tema.Falhando
-		case s.PingMs >= limiarPingRuimMs:
-			// Conexão ok (sem falhas), mas lenta o bastante pra avisar sem
-			// tirar o gateway da rotação — isso quem decide é o HEALTH_FAILS.
+		case "degradado":
 			estado, cor = T("state_degraded"), tema.Degradado
 		}
 		linha := i + 1

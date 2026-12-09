@@ -100,7 +100,7 @@ func TestEspecificacaoBateComAsRotasDoControlador(t *testing.T) {
 
 	re := regexp.MustCompile(`mux\.HandleFunc\("([^"]+)"`)
 	registradas := map[string]bool{}
-	for _, arq := range []string{"main.go", "poolsapi.go", "tokensapi.go", "usuariosapi.go"} {
+	for _, arq := range []string{"main.go", "poolsapi.go", "tokensapi.go", "usuariosapi.go", "dashboardapi.go"} {
 		src, err := os.ReadFile(arq)
 		if err != nil {
 			t.Fatal(err)
