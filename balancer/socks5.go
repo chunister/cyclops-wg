@@ -3,7 +3,6 @@ package main
 import (
 	"encoding/binary"
 	"errors"
-	"fmt"
 	"io"
 	"log"
 	"net"
@@ -43,7 +42,7 @@ func atendeCliente(conexao net.Conn, gerenciador *GerenciadorPools, timeoutConex
 	}
 	pool := gerenciador.Pool(token)
 	if pool == nil {
-		log.Printf("token sem pool ativo: %s", token)
+		log.Printf("pool do token %s não está mais ativo", idDoPool(token))
 		return
 	}
 	atendeComPool(conexao, pool, timeoutConexao, historico, metricas)
@@ -141,7 +140,7 @@ func saudacaoComToken(c net.Conn, gerenciador *GerenciadorPools) (string, error)
 	token := string(usuario)
 	if gerenciador.Pool(token) == nil {
 		c.Write([]byte{0x01, 0x01}) // falha na subnegociação
-		return "", fmt.Errorf("token desconhecido: %s", token)
+		return "", errors.New("token desconhecido")
 	}
 	if _, err := c.Write([]byte{0x01, 0x00}); err != nil {
 		return "", err
