@@ -39,7 +39,13 @@
         <div class="dash-grade">
           <div class="painel-tui painel-do-mapa">
             <h3>Mapa ao vivo · saída de cada gateway</h3>
+            <div class="mapa-controles" role="group" aria-label="Zoom do mapa">
+              <button id="mapa-mais" type="button" aria-label="Ampliar o mapa" title="Ampliar">+</button>
+              <button id="mapa-menos" type="button" aria-label="Reduzir o mapa" title="Reduzir">&minus;</button>
+              <button id="mapa-ajusta" type="button" aria-label="Enquadrar todos os gateways" title="Enquadrar todos os gateways">[ ]</button>
+            </div>
             <canvas id="dash-mapa" role="img" aria-label="Mapa-múndi com os operadores à esquerda e os gateways de cada um nos países de saída. As mesmas informações estão nas tabelas abaixo."></canvas>
+            <p class="legenda legenda-do-mapa">Ctrl + roda do mouse: zoom · arraste: mover · [ ]: enquadrar os gateways</p>
           </div>
           <div class="dash-lateral">
             <div class="painel-tui"><h3>Recursos</h3><div id="dash-recursos" class="mono"></div></div>

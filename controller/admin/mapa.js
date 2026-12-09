@@ -33,6 +33,44 @@ const LAT_BASE = -56;
 const MARGEM = 10;
 const COLUNA_ESQUERDA = 150; // espaço dos operadores
 const RAIO_DO_ICONE = 17;
+const ZOOM_MAX = 16;
+const ZOOM_DO_ENQUADRAMENTO = 5; // o enquadramento automático não passa daqui: um gateway só não vira rua
+
+// A vista é {lon, lat, z}: centro em graus e ampliação (1 = mundo inteiro).
+// A janela mostra 360/z graus de longitude e (LAT_TOPO-LAT_BASE)/z de latitude.
+function limitaVista(v) {
+  const z = Math.min(ZOOM_MAX, Math.max(1, v.z));
+  const meioLon = 180 / z;
+  const meioLat = (LAT_TOPO - LAT_BASE) / z / 2;
+  return {
+    z,
+    lon: Math.min(180 - meioLon, Math.max(-180 + meioLon, v.lon)),
+    lat: Math.min(LAT_TOPO - meioLat, Math.max(LAT_BASE + meioLat, v.lat)),
+  };
+}
+
+// enquadra devolve a vista que cabe todos os pontos {lat, lon}, com folga.
+function enquadra(pontos, zMax = ZOOM_MAX) {
+  if (pontos.length === 0) return limitaVista({ lon: 0, lat: 0, z: 1 });
+  const lons = pontos.map((p) => p.lon);
+  const lats = pontos.map((p) => p.lat);
+  const spanLon = Math.max(Math.max(...lons) - Math.min(...lons), 6) * 1.4;
+  const spanLat = Math.max(Math.max(...lats) - Math.min(...lats), 4) * 1.4;
+  const z = Math.min(zMax, 360 / spanLon, (LAT_TOPO - LAT_BASE) / spanLat);
+  return limitaVista({
+    z,
+    lon: (Math.max(...lons) + Math.min(...lons)) / 2,
+    lat: (Math.max(...lats) + Math.min(...lats)) / 2,
+  });
+}
+
+// zoomEm amplia (fator > 1) ou reduz (< 1) mantendo o ponto {lon, lat} no
+// mesmo lugar da tela, que é o que se espera do zoom no cursor.
+function zoomEm(v, fator, lon, lat) {
+  const z = Math.min(ZOOM_MAX, Math.max(1, v.z * fator));
+  const razao = v.z / z;
+  return limitaVista({ z, lon: lon - (lon - v.lon) * razao, lat: lat - (lat - v.lat) * razao });
+}
 
 function cssVar(nome) {
   return getComputedStyle(document.documentElement).getPropertyValue(nome).trim();
@@ -57,8 +95,18 @@ function criaMapa(canvas) {
   let rodando = false;
   let quadroPedido = 0;
 
-  const px = (lon) => COLUNA_ESQUERDA + ((lon + 180) / 360) * (largura - COLUNA_ESQUERDA - MARGEM);
-  const py = (lat) => MARGEM + ((LAT_TOPO - lat) / (LAT_TOPO - LAT_BASE)) * (altura - 2 * MARGEM);
+  let vista = limitaVista({ lon: 0, lat: 0, z: 1 });
+  let automatico = true; // enquadra os gateways sozinho até o usuário mexer no mapa
+  let dprAtual = 1;
+
+  const areaW = () => largura - COLUNA_ESQUERDA - MARGEM;
+  const areaH = () => altura - 2 * MARGEM;
+  const spanLon = () => 360 / vista.z;
+  const spanLat = () => (LAT_TOPO - LAT_BASE) / vista.z;
+  const px = (lon) => COLUNA_ESQUERDA + ((lon - (vista.lon - spanLon() / 2)) / spanLon()) * areaW();
+  const py = (lat) => MARGEM + (((vista.lat + spanLat() / 2) - lat) / spanLat()) * areaH();
+  const lonDe = (x) => vista.lon - spanLon() / 2 + ((x - COLUNA_ESQUERDA) / areaW()) * spanLon();
+  const latDe = (y) => vista.lat + spanLat() / 2 - ((y - MARGEM) / areaH()) * spanLat();
 
   function desenhaFundo(dpr) {
     fundo = document.createElement("canvas");
@@ -67,11 +115,20 @@ function criaMapa(canvas) {
     const c = fundo.getContext("2d");
     c.scale(dpr, dpr);
     c.fillStyle = cssVar("--ponto-do-mapa");
-    for (let lat = LAT_TOPO; lat >= LAT_BASE; lat -= 2.6) {
-      for (let lon = -180; lon <= 180; lon += 2.6) {
+    // Só a janela visível, com o espaçamento em graus diminuindo com o zoom:
+    // a quantidade de pontos na tela fica a mesma, e o desenho continua barato.
+    const passo = 2.6 / vista.z;
+    const lonIni = Math.floor((vista.lon - spanLon() / 2) / passo) * passo;
+    const lonFim = vista.lon + spanLon() / 2;
+    const latTopo = Math.min(LAT_TOPO, vista.lat + spanLat() / 2);
+    const latBaixo = Math.max(LAT_BASE, vista.lat - spanLat() / 2);
+    for (let lat = Math.ceil(latTopo / passo) * passo; lat >= latBaixo; lat -= passo) {
+      for (let lon = lonIni; lon <= lonFim; lon += passo) {
+        const x = px(lon);
+        if (x < COLUNA_ESQUERDA - 24) continue;
         if (TERRA.some((p) => dentro(lon, lat, p))) {
           c.beginPath();
-          c.arc(px(lon), py(lat), 1.15, 0, 7);
+          c.arc(x, py(lat), 1.15, 0, 7);
           c.fill();
         }
       }
@@ -86,6 +143,7 @@ function criaMapa(canvas) {
 
   function dimensiona() {
     const dpr = window.devicePixelRatio || 1;
+    dprAtual = dpr;
     largura = canvas.clientWidth;
     altura = canvas.clientHeight;
     if (largura === 0 || altura === 0) return;
@@ -115,18 +173,25 @@ function criaMapa(canvas) {
       const k = grupos[chave] - 1;
       const ang = k * 2.4;
       const desvio = k === 0 ? 0 : 7 + 2 * k;
+      const x = px(g.lon) + Math.cos(ang) * desvio;
+      const y = py(g.lat) + Math.sin(ang) * desvio;
       nos.push({
         g,
-        x: px(g.lon) + Math.cos(ang) * desvio,
-        y: py(g.lat) + Math.sin(ang) * desvio,
+        x,
+        y,
         op: porOperador[g.operador],
+        // fora da janela (ou por cima da coluna dos operadores): não desenha nem rotula
+        visivel: x >= COLUNA_ESQUERDA - 10 && x <= largura - 2 && y >= 2 && y <= altura - 2,
       });
     }
     ctx.font = "600 10px " + cssVar("--fonte-dados");
     const ocupados = icones.map((i) => ({ x: i.x - 20, y: i.y - 20, w: 130, h: 52 }));
     for (const n of nos) {
-      const texto = n.g.cidade ? n.g.cidade + " · " : "";
-      n.rotulo = texto + (n.g.ip_saida || "...");
+      n.lx = null; // sem lugar livre, o rótulo some (a dica ao passar o mouse continua)
+      if (!n.visivel) continue;
+      // Afastado, só a cidade; ampliado, a cidade e o IP de saída.
+      const ip = n.g.ip_saida || "...";
+      n.rotulo = n.g.cidade ? (vista.z >= 2 ? n.g.cidade + " · " + ip : n.g.cidade) : ip;
       const w = ctx.measureText(n.rotulo).width;
       const candidatos = [
         [10, 3], [-10 - w, 3], [10, 15], [-10 - w, -9], [10, -9], [-10 - w, 15], [-w / 2, 22], [-w / 2, -14],
@@ -140,7 +205,7 @@ function criaMapa(canvas) {
           break;
         }
       }
-      if (!escolhido) escolhido = { dx: candidatos[0][0], dy: candidatos[0][1], r: { x: n.x + 10, y: n.y - 7, w, h: 13 } };
+      if (!escolhido) continue;
       n.lx = n.x + escolhido.dx;
       n.ly = n.y + escolhido.dy;
       ocupados.push(escolhido.r);
@@ -164,7 +229,7 @@ function criaMapa(canvas) {
 
     // Rotas: só dos gateways ativos; tracejada quando o gateway está falhando.
     for (const n of nos) {
-      if (!n.op || n.g.papel !== "ativo") continue;
+      if (!n.visivel || !n.op || n.g.papel !== "ativo") continue;
       const [, , mx, my] = arco(n.op, n, 0.5);
       ctx.beginPath();
       ctx.moveTo(n.op.x, n.op.y);
@@ -180,14 +245,16 @@ function criaMapa(canvas) {
 
     // Pacotes: um por conexão nova.
     pacotes = pacotes.filter((p) => p.t < 1.25);
+    const porNome = new Map(nos.map((n) => [n.g.nome, n]));
     for (const p of pacotes) {
-      if (p.t >= 0) {
+      const no = porNome.get(p.nome); // pela posição atual: o mapa pode ter sido movido no meio do voo
+      if (no && no.visivel && no.op && p.t >= 0) {
         for (let k = 0; k < 8; k++) {
           const t = Math.max(0, p.t - k * 0.018);
-          const [x, y] = arco(p.no.op, p.no, Math.min(t, 1));
+          const [x, y] = arco(no.op, no, Math.min(t, 1));
           ctx.beginPath();
           ctx.arc(x, y, 3.2 - k * 0.34, 0, 7);
-          ctx.fillStyle = p.no.op.cor;
+          ctx.fillStyle = no.op.cor;
           ctx.globalAlpha = (1 - k / 8) * (p.t > 1 ? Math.max(0, 1 - (p.t - 1) * 5) : 1);
           ctx.fill();
         }
@@ -225,6 +292,7 @@ function criaMapa(canvas) {
 
     // Gateways: pontos na cor do estado, pulsando; reserva tem anel tracejado.
     nos.forEach((n, i) => {
+      if (!n.visivel) return;
       const cor = cssVar("--estado-" + n.g.estado) || cssVar("--texto");
       const f = reduzMovimento.matches ? 0 : ((agora / 1100) + i * 0.13) % 1;
       ctx.beginPath();
@@ -251,10 +319,12 @@ function criaMapa(canvas) {
       }
       ctx.font = "600 10px " + fonte;
       ctx.fillStyle = n.op ? n.op.cor : cssVar("--texto");
-      ctx.fillText(n.rotulo, n.lx, n.ly);
-      if (n.g.estado === "falhando") {
-        ctx.fillStyle = cor;
-        ctx.fillText("sem resposta", n.lx, n.ly + 12);
+      if (n.lx !== null) {
+        ctx.fillText(n.rotulo, n.lx, n.ly);
+        if (n.g.estado === "falhando") {
+          ctx.fillStyle = cor;
+          ctx.fillText("sem resposta", n.lx, n.ly + 12);
+        }
       }
     });
   }
@@ -272,15 +342,86 @@ function criaMapa(canvas) {
   new ResizeObserver(dimensiona).observe(canvas);
   reduzMovimento.addEventListener("change", pedeQuadro);
 
+  // ---- zoom e movimento do mapa ----
+  function aplicaVista(nova, manual) {
+    if (manual) automatico = false;
+    vista = limitaVista(nova);
+    if (largura === 0 || altura === 0) return;
+    desenhaFundo(dprAtual);
+    posiciona();
+    desenha(performance.now());
+  }
+
+  function zoomNoPonto(fator, x, y) {
+    aplicaVista(zoomEm(vista, fator, lonDe(x), latDe(y)), true);
+  }
+
+  function noMapa(x) {
+    return x >= COLUNA_ESQUERDA - 24;
+  }
+
+  let arrasto = null;
+  canvas.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 || !noMapa(e.offsetX)) return;
+    arrasto = { x: e.clientX, y: e.clientY, lon: vista.lon, lat: vista.lat };
+    canvas.setPointerCapture(e.pointerId);
+    canvas.classList.add("arrastando");
+  });
+  canvas.addEventListener("pointermove", (e) => {
+    if (arrasto) {
+      const dx = e.clientX - arrasto.x;
+      const dy = e.clientY - arrasto.y;
+      aplicaVista({ z: vista.z, lon: arrasto.lon - (dx / areaW()) * spanLon(), lat: arrasto.lat + (dy / areaH()) * spanLat() }, true);
+      return;
+    }
+    // Dica do gateway sob o cursor (os rótulos podem ter sumido por falta de espaço).
+    const perto = nos.find((n) => n.visivel && Math.hypot(n.x - e.offsetX, n.y - e.offsetY) <= 9);
+    canvas.title = perto ? [perto.g.cidade, perto.g.pais, perto.g.ip_saida, perto.g.operador].filter(Boolean).join(" · ") : "";
+  });
+  const soltou = () => {
+    arrasto = null;
+    canvas.classList.remove("arrastando");
+  };
+  canvas.addEventListener("pointerup", soltou);
+  canvas.addEventListener("pointercancel", soltou);
+  // Só com Ctrl (ou Cmd): a roda sozinha continua rolando a página.
+  canvas.addEventListener(
+    "wheel",
+    (e) => {
+      if (!(e.ctrlKey || e.metaKey) || !noMapa(e.offsetX)) return;
+      e.preventDefault();
+      zoomNoPonto(e.deltaY < 0 ? 1.25 : 0.8, e.offsetX, e.offsetY);
+    },
+    { passive: false },
+  );
+
   return {
+    amplia() {
+      zoomNoPonto(1.6, COLUNA_ESQUERDA + areaW() / 2, MARGEM + areaH() / 2);
+    },
+    reduz() {
+      zoomNoPonto(1 / 1.6, COLUNA_ESQUERDA + areaW() / 2, MARGEM + areaH() / 2);
+    },
+    // Volta a enquadrar os gateways e a acompanhá-los quando mudarem.
+    enquadraTudo() {
+      automatico = true;
+      aplicaVista(enquadra(dados.gateways.filter((g) => typeof g.lat === "number" && typeof g.lon === "number"), ZOOM_DO_ENQUADRAMENTO), false);
+    },
     // operadores: [{nome, cor, detalhe1, detalhe2}]; gateways: do retrato;
     // novas: nomes dos gateways por onde passou conexão nova desde a última vez.
     atualiza(operadores, gateways, novas) {
       dados = { operadores, gateways };
+      if (automatico) {
+        const nova = enquadra(gateways.filter((g) => typeof g.lat === "number" && typeof g.lon === "number"), ZOOM_DO_ENQUADRAMENTO);
+        if (nova.z !== vista.z || nova.lon !== vista.lon || nova.lat !== vista.lat) {
+          vista = nova;
+          if (largura > 0 && altura > 0) desenhaFundo(dprAtual);
+        }
+      }
       posiciona();
       for (const nome of novas) {
         const no = nos.find((n) => n.g.nome === nome);
-        if (no && no.op && !reduzMovimento.matches) pacotes.push({ no, t: -Math.random() * 0.9, v: 0.005 + Math.random() * 0.003 });
+        if (no && no.op && !reduzMovimento.matches) pacotes.push({ nome, t: -Math.random() * 0.9, v: 0.005 + Math.random() * 0.003 });
       }
       if (!rodando || reduzMovimento.matches) desenha(performance.now());
       pedeQuadro();

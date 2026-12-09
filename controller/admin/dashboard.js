@@ -230,7 +230,12 @@ function agendaDashboard() {
 }
 
 function iniciaDashboard() {
-  if (!dashMapa) dashMapa = criaMapa($("dash-mapa"));
+  if (!dashMapa) {
+    dashMapa = criaMapa($("dash-mapa"));
+    $("mapa-mais").addEventListener("click", () => dashMapa.amplia());
+    $("mapa-menos").addEventListener("click", () => dashMapa.reduz());
+    $("mapa-ajusta").addEventListener("click", () => dashMapa.enquadraTudo());
+  }
   dashAtivo = true;
   dashMapa.retoma();
   buscaDashboard();

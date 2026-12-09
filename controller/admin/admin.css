@@ -94,7 +94,10 @@ pre { padding: .6rem .8rem; border: 1px solid var(--borda); border-radius: 4px; 
 .painel-tui { position: relative; border: 1px solid var(--borda); border-radius: 2px; padding: .9rem .8rem .6rem; margin-top: .6rem; min-width: 0; }
 .painel-tui > h3 { position: absolute; top: -.7rem; left: .6rem; margin: 0; padding: 0 .4rem; background: var(--fundo); color: var(--destaque); font-size: .9rem; font-weight: 400; }
 .painel-do-mapa { padding: .6rem .4rem .4rem; }
-#dash-mapa { display: block; width: 100%; height: 22rem; }
+#dash-mapa { display: block; width: 100%; height: 22rem; cursor: grab; touch-action: none; }
+#dash-mapa.arrastando { cursor: grabbing; }
+.mapa-controles { position: absolute; top: .5rem; right: .6rem; z-index: 1; display: flex; gap: .3rem; }
+.mapa-controles button { margin: 0; min-width: 2rem; padding: .15rem .5rem; font-family: var(--fonte-dados); background: var(--fundo); }
 #dash-pools .painel-tui { margin-top: 1.1rem; }
 .pool { border-color: var(--cor-op); }
 .pool > h3 { color: var(--cor-op); }
