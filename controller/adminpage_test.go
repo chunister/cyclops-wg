@@ -226,6 +226,15 @@ func TestPaginaDeAdminBaixaScriptDoOperador(t *testing.T) {
 			t.Errorf("admin.js deveria conter %q", quero)
 		}
 	}
+	// os IPs do host são botões clicáveis (um clique escolhe o endereço), não uma lista escondida no campo
+	if strings.Contains(html, "<datalist") {
+		t.Error("os IPs da VM devem ser botões clicáveis, não datalist")
+	}
+	for _, quero := range []string{"aria-pressed", "marcaEnderecoEscolhido"} {
+		if !strings.Contains(js, quero) {
+			t.Errorf("admin.js deveria conter %q", quero)
+		}
+	}
 	if strings.Contains(html, "<script>") || strings.Contains(html, "onclick=") {
 		t.Error("a CSP não permite script inline")
 	}

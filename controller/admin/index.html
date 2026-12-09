@@ -118,8 +118,8 @@
           </div>
           <h4>Como o operador conecta</h4>
           <label for="usuario-vm">Endereço da VM, para o comando ssh sair pronto (só nesta página, não é gravado)</label>
-          <input id="usuario-vm" type="text" maxlength="253" placeholder="IP_DA_VM" list="usuario-vm-opcoes" autocomplete="off" spellcheck="false">
-          <datalist id="usuario-vm-opcoes"></datalist>
+          <input id="usuario-vm" type="text" maxlength="253" placeholder="IP_DA_VM" autocomplete="off" spellcheck="false">
+          <div id="usuario-vm-opcoes" class="enderecos" role="group" aria-label="IPs deste servidor (um clique escolhe)"></div>
           <pre id="usuario-passos"></pre>
           <button id="copiar-roteiro" type="button">Copiar roteiro</button>
           <button id="baixar-script-usuario" type="button">Baixar script completo</button>

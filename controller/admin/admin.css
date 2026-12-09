@@ -131,3 +131,6 @@ table.tui th { padding: .1rem .9rem .3rem .1rem; }
 .pool table.tui th:nth-child(3) { width: 21%; } .pool table.tui th:nth-child(4) { width: 18%; }
 .pool table.tui th:nth-child(5) { width: 9%; } .pool table.tui th:nth-child(6) { width: 10%; }
 .pool table.tui th:nth-child(7) { width: 8%; } .pool table.tui th:nth-child(8) { width: 16%; }
+.enderecos { display: flex; flex-wrap: wrap; gap: .35rem; margin: .4rem 0 .6rem; }
+.enderecos button { margin: 0; padding: .2rem .55rem; font-family: var(--fonte-dados); background: var(--fundo); }
+.enderecos button[aria-pressed="true"] { border-color: var(--destaque); color: var(--destaque); }

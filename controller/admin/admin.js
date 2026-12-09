@@ -306,6 +306,7 @@ function montaPassosDoUsuario(usuario, token, vm) {
 
 function rendePassosDoUsuario() {
   $("usuario-passos").textContent = montaPassosDoUsuario(usuarioNome, usuarioToken, $("usuario-vm").value);
+  marcaEnderecoEscolhido();
 }
 
 // token vazio = só trocou a chave: o bloco do token some.
@@ -455,17 +456,33 @@ async function carregaEnderecosDaVm() {
     if (!resp.ok) return;
     const itens = await resp.json();
     for (const item of itens) {
-      const opcao = document.createElement("option");
-      opcao.value = item.ip;
-      opcao.textContent = item.interface;
-      lista.append(opcao);
+      const botao = document.createElement("button");
+      botao.type = "button";
+      botao.dataset.ip = item.ip;
+      botao.setAttribute("aria-pressed", "false");
+      botao.title = "Usar " + item.ip + " (" + item.interface + ")";
+      botao.textContent = item.ip + "  " + item.interface;
+      botao.addEventListener("click", () => {
+        $("usuario-vm").value = item.ip;
+        rendePassosDoUsuario();
+      });
+      lista.append(botao);
     }
     if (itens.length > 0 && $("usuario-vm").value.trim() === "") {
       $("usuario-vm").value = itens[0].ip;
       rendePassosDoUsuario();
     }
+    marcaEnderecoEscolhido();
   } catch (e) {
     // sem lista: o admin digita
+  }
+}
+
+// Destaca o botão cujo IP é o que está no campo (digitado ou clicado).
+function marcaEnderecoEscolhido() {
+  const atual = $("usuario-vm").value.trim();
+  for (const botao of $("usuario-vm-opcoes").children) {
+    botao.setAttribute("aria-pressed", String(botao.dataset.ip === atual));
   }
 }
 
