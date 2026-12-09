@@ -217,6 +217,8 @@ func TestPaginaDeAdminBaixaScriptDoOperador(t *testing.T) {
 	for _, quero := range []string{
 		"montaScriptDoUsuario", "montaScriptDoToken", "baixaArquivo", "new Blob", "/admin/interfaces",
 		"#!/usr/bin/env bash", "umask 077", "<<'CYCLOPS_CHAVE'", "enderecoSeguro",
+		// portas locais configuráveis: quem testa na mesma máquina do servidor (WSL) já tem 1080/9090 ocupadas
+		"PORTA_API", "PORTA_PROXY",
 	} {
 		if !strings.Contains(js, quero) {
 			t.Errorf("admin.js deveria conter %q", quero)

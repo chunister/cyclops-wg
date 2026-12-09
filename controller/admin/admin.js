@@ -357,8 +357,10 @@ function montaScriptDoToken(operador, token) {
     "# Cyclops: acesso do operador " + nome + ". Contém o token: não compartilhe este arquivo.",
     "# Uso: bash cyclops-" + nome + ".sh criar | ip | ver | liberar   (com o túnel SSH aberto)",
     "set -eu",
-    "API=" + API_DO_OPERADOR,
-    "PROXY=" + PROXY_DO_OPERADOR,
+    'PORTA_API="${PORTA_API:-9090}"',
+    'PORTA_PROXY="${PORTA_PROXY:-1080}"',
+    'API="http://127.0.0.1:$PORTA_API"',
+    'PROXY="127.0.0.1:$PORTA_PROXY"',
     "TOKEN='" + token + "'",
     'case "${1:-ajuda}" in',
     ...linhasDasAcoesDoPool(),
@@ -379,10 +381,13 @@ function montaScriptDoUsuario(usuario, chave, token, vm) {
     "# Cyclops: acesso do operador " + nome + ". Contém a chave privada" + (token === "" ? "" : " e o token") + ": não compartilhe este arquivo.",
     "# Uso: bash cyclops-" + nome + ".sh [tunel [IP_DA_VM]]" + (token === "" ? "" : " | criar | ip | ver | liberar"),
     "#   tunel   abre o túnel SSH (fica aberto: deixe este terminal assim)",
+    "#   Portas locais ocupadas? Troque: PORTA_API=19090 PORTA_PROXY=11080 bash cyclops-" + nome + ".sh (use as mesmas nos outros comandos)",
     "set -eu",
     "umask 077",
-    "API=" + API_DO_OPERADOR,
-    "PROXY=" + PROXY_DO_OPERADOR,
+    'PORTA_API="${PORTA_API:-9090}"',
+    'PORTA_PROXY="${PORTA_PROXY:-1080}"',
+    'API="http://127.0.0.1:$PORTA_API"',
+    'PROXY="127.0.0.1:$PORTA_PROXY"',
     "USUARIO='" + nome + "'",
     "VM_PADRAO='" + destino + "'",
   ];
@@ -399,7 +404,7 @@ function montaScriptDoUsuario(usuario, chave, token, vm) {
     'case "${1:-tunel}" in',
     "  tunel)",
     '    echo "Túnel aberto enquanto este terminal ficar assim. Em outro terminal: bash $0 criar | ip | ver | liberar"',
-    '    exec ssh -i "$CHAVE" -o IdentitiesOnly=yes -N -L 1080:127.0.0.1:1080 -L 9090:127.0.0.1:9090 "$USUARIO@${2:-$VM_PADRAO}" ;;',
+    '    exec ssh -i "$CHAVE" -o IdentitiesOnly=yes -N -L "$PORTA_PROXY:127.0.0.1:1080" -L "$PORTA_API:127.0.0.1:9090" "$USUARIO@${2:-$VM_PADRAO}" ;;',
   );
   if (token !== "") linhas.push(...linhasDasAcoesDoPool());
   linhas.push("  *)", '    echo "uso: bash $0 [tunel [IP_DA_VM]]' + (token === "" ? "" : " | criar | ip | ver | liberar") + '"; exit 1 ;;', "esac", "");
