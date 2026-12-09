@@ -3,7 +3,7 @@
   "info": {
     "title": "cyclops-wg: API do controlador",
     "version": "1.0.0",
-    "description": "API HTTP do controlador (porta `CONTROLLER_PORT`, padrão 9090, escuta em `CONTROLLER_BIND_IP`, padrão 127.0.0.1).\n\nExistem duas credenciais, ambas no cabeçalho `Authorization: Bearer <token>`: o **token de operador** (gerado com `scripts/add-token.sh`), que vale nas rotas do próprio pool, e o **`ADMIN_TOKEN`**, que vale só nas rotas de administração. Uma não substitui a outra.\n\nO token trafega em texto puro: acesse por túnel SSH ou VPN, nunca direto pela internet. Veja `docs/API.md`.\n\nA API do balanceador (porta 8081) é interna, só o controlador a chama, e por isso não está aqui."
+    "description": "API HTTP do controlador (porta `CONTROLLER_PORT`, padrão 9090, escuta em `CONTROLLER_BIND_IP`, padrão 127.0.0.1).\n\nExistem duas credenciais, ambas no cabeçalho `Authorization: Bearer <token>`: o **token de operador** (gerado com `scripts/add-token.sh`), que vale nas rotas do próprio pool, e o **`ADMIN_TOKEN`**, que vale só nas rotas de administração. Uma não substitui a outra.\n\nO token trafega em texto puro: acesse por túnel SSH ou VPN, nunca direto pela internet. Veja `docs/API.md`.\n\n**Operador, comece aqui:** clique em \"Authorize\", cole o seu token na credencial `operador` e use a seção **Pool do operador** (criar o pool, ver os gateways, IPs de saída e conexões, rotacionar, liberar). As rotas da seção **Admin** exigem o `ADMIN_TOKEN`: com o token de operador elas respondem 401. O uso do proxy em si (SOCKS5, porta 1080) não é uma chamada HTTP e por isso não aparece aqui: o usuário SOCKS5 é o seu token.\n\nA API do balanceador (porta 8081) é interna, só o controlador a chama, e por isso não está aqui."
   },
   "servers": [
     {

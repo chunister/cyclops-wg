@@ -169,3 +169,30 @@ func TestPaginaDeAdminTemAbaDashboardComMapaAoVivo(t *testing.T) {
 		}
 	}
 }
+
+// Depois de criar token ou usuário, a página entrega o roteiro completo do
+// operador, pronto pra colar: com o endereço da VM digitado pelo admin, os
+// passos de salvar a chave, conferir o IP e liberar o pool, e o link pra /docs/.
+func TestPaginaDeAdminEntregaRoteiroCompletoDoOperador(t *testing.T) {
+	leia := func(arq string) string {
+		b, err := os.ReadFile(arq)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	html, js := leia("admin/index.html"), leia("admin/admin.js")
+	for _, id := range []string{"usuario-vm", "copiar-passos", "copiar-roteiro", "criado-passos", "usuario-passos"} {
+		if !strings.Contains(html, `id="`+id+`"`) {
+			t.Errorf("index.html sem o elemento #%s", id)
+		}
+	}
+	if strings.Count(html, `href="/docs/"`) < 2 {
+		t.Error("os dois avisos de criação deveriam linkar /docs/")
+	}
+	for _, quero := range []string{"cat > ", "chmod 600", "ssh -i", "IP_DA_VM", "/pools/me", "-X DELETE", "ifconfig.me", "montaPassosDoUsuario", "montaPassosDoToken"} {
+		if !strings.Contains(js, quero) {
+			t.Errorf("admin.js deveria conter %q", quero)
+		}
+	}
+}

@@ -8,6 +8,7 @@ let adminToken = ""; // só em memória
 let tokenCriado = ""; // idem; apagado ao fechar o aviso
 let usuarioToken = ""; // token do usuário recém-criado
 let usuarioChave = ""; // chave privada recém-gerada: o servidor não a guarda
+let usuarioNome = ""; // conta recém-criada, pra montar o roteiro
 
 const $ = (id) => document.getElementById(id);
 
@@ -154,17 +155,32 @@ function fechaCriado() {
   $("criado").hidden = true;
 }
 
+// Endereços como o operador os enxerga depois de abrir o túnel (-L 9090 e -L 1080).
+const API_DO_OPERADOR = "http://127.0.0.1:9090";
+const PROXY_DO_OPERADOR = "127.0.0.1:1080";
+
+// Roteiro do operador para um token: criar o pool, conferir o IP de saída,
+// olhar os gateways e liberar o pool quando acabar.
+function montaPassosDoToken(token) {
+  const auth = "-H 'Authorization: Bearer " + token + "'";
+  return [
+    "# 1. Com o túnel SSH aberto (ou direto na VM), cria o pool (2 gateways ativos):",
+    "curl -s -X POST " + API_DO_OPERADOR + "/pools " + auth + " -d '{\"tamanho\": 2}'",
+    "",
+    "# 2. Confere o IP de saída pelo proxy (repita: os IPs se alternam entre os gateways):",
+    "curl --socks5-hostname " + token + ":x@" + PROXY_DO_OPERADOR + " https://ifconfig.me",
+    "",
+    "# 3. Vê os gateways do pool e, quando terminar, libera:",
+    "curl -s " + API_DO_OPERADOR + "/pools/me " + auth,
+    "curl -s -X DELETE " + API_DO_OPERADOR + "/pools/me " + auth,
+  ].join("\n");
+}
+
 function mostraCriado(operador, token) {
   tokenCriado = token;
   $("criado-operador").textContent = operador;
   $("criado-token").textContent = token;
-  $("criado-passos").textContent = [
-    "# 1. Cria o pool (2 gateways ativos):",
-    "curl -s -X POST http://" + location.host + "/pools -H 'Authorization: Bearer " + token + "' -d '{\"tamanho\": 2}'",
-    "",
-    "# 2. Usa o proxy (o token é o usuário SOCKS5, a senha é ignorada):",
-    "curl --socks5-hostname " + token + ":x@127.0.0.1:1080 https://ifconfig.me",
-  ].join("\n");
+  $("criado-passos").textContent = montaPassosDoToken(token);
   $("criado").hidden = false;
 }
 
@@ -257,6 +273,7 @@ async function carregaUsuarios() {
 function fechaUsuarioCriado() {
   usuarioToken = "";
   usuarioChave = "";
+  usuarioNome = "";
   $("usuario-chave").textContent = "";
   $("usuario-token").textContent = "";
   $("usuario-passos").textContent = "";
@@ -264,31 +281,40 @@ function fechaUsuarioCriado() {
   $("usuario-criado").hidden = true;
 }
 
+// Roteiro do operador para o acesso SSH: salvar a chave, abrir o túnel e, se
+// houver token (usuário recém-criado), criar o pool, conferir o IP e liberar.
+// vm vem do campo digitado pelo admin; vazio vira o marcador IP_DA_VM.
+function montaPassosDoUsuario(usuario, token, vm) {
+  const arquivo = "~/" + usuario + ".key";
+  const destino = vm.trim() === "" ? "IP_DA_VM" : vm.trim();
+  const passos = [
+    "# 1. Salva a chave privada: rode o comando, cole o texto inteiro da chave e aperte Ctrl+D:",
+    "cat > " + arquivo,
+    "chmod 600 " + arquivo,
+    "",
+    "# 2. Abre o túnel e deixa este terminal aberto:",
+    "ssh -i " + arquivo + " -N -L 1080:127.0.0.1:1080 -L 9090:127.0.0.1:9090 " + usuario + "@" + destino,
+  ];
+  if (token !== "") {
+    passos.push("", "# 3. Em outro terminal:", montaPassosDoToken(token));
+  }
+  return passos.join("\n");
+}
+
+function rendePassosDoUsuario() {
+  $("usuario-passos").textContent = montaPassosDoUsuario(usuarioNome, usuarioToken, $("usuario-vm").value);
+}
+
 // token vazio = só trocou a chave: o bloco do token some.
 function mostraUsuarioCriado(usuario, chave, token) {
+  usuarioNome = usuario;
   usuarioChave = chave;
   usuarioToken = token;
   $("usuario-criado-nome").textContent = usuario;
   $("usuario-chave").textContent = chave;
   $("usuario-token").textContent = token;
   $("usuario-token-bloco").hidden = token === "";
-  const arquivo = "~/" + usuario + ".key";
-  const passos = [
-    "# 1. Salve a chave privada num arquivo (cole o texto inteiro) e proteja-o:",
-    "chmod 600 " + arquivo,
-    "",
-    "# 2. Abre o túnel (fica aberto; troque IP_DA_VM pelo endereço da VM):",
-    "ssh -i " + arquivo + " -N -L 1080:127.0.0.1:1080 -L 9090:127.0.0.1:9090 " + usuario + "@IP_DA_VM",
-  ];
-  if (token !== "") {
-    passos.push(
-      "",
-      "# 3. Em outro terminal, cria o pool e usa o proxy:",
-      "curl -s -X POST http://127.0.0.1:9090/pools -H 'Authorization: Bearer " + token + "' -d '{\"tamanho\": 2}'",
-      "curl --socks5-hostname " + token + ":x@127.0.0.1:1080 https://ifconfig.me",
-    );
-  }
-  $("usuario-passos").textContent = passos.join("\n");
+  rendePassosDoUsuario();
   $("usuario-criado").hidden = false;
 }
 
@@ -351,6 +377,9 @@ $("form-usuario").addEventListener("submit", async (evento) => {
 $("copiar").addEventListener("click", () => copia(tokenCriado, "Token copiado."));
 $("copiar-chave").addEventListener("click", () => copia(usuarioChave, "Chave privada copiada."));
 $("copiar-usuario-token").addEventListener("click", () => copia(usuarioToken, "Token copiado."));
+$("copiar-passos").addEventListener("click", () => copia($("criado-passos").textContent, "Roteiro copiado."));
+$("copiar-roteiro").addEventListener("click", () => copia($("usuario-passos").textContent, "Roteiro copiado."));
+$("usuario-vm").addEventListener("input", rendePassosDoUsuario);
 $("fechar-criado").addEventListener("click", fechaCriado);
 $("fechar-usuario-criado").addEventListener("click", fechaUsuarioCriado);
 $("tab-dashboard").addEventListener("click", () => selecionaAba("dashboard"));

@@ -152,3 +152,25 @@ func temNaEspecificacao(e especificacao, registrada string) bool {
 	}
 	return false
 }
+
+// O operador que abre /docs/ precisa saber por onde começar: o token dele vale
+// na seção do pool, e as rotas de admin respondem 401 com ele.
+func TestDescricaoDaEspecificacaoOrientaOOperador(t *testing.T) {
+	b, err := os.ReadFile("swagger/openapi.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var spec struct {
+		Info struct {
+			Description string `json:"description"`
+		} `json:"info"`
+	}
+	if err := json.Unmarshal(b, &spec); err != nil {
+		t.Fatal(err)
+	}
+	for _, quero := range []string{"Authorize", "Pool do operador", "401"} {
+		if !strings.Contains(spec.Info.Description, quero) {
+			t.Errorf("a descrição da especificação deveria mencionar %q", quero)
+		}
+	}
+}

@@ -74,6 +74,8 @@
         <button id="copiar" type="button">Copiar token</button>
         <h4>Como o operador usa (pelo túnel SSH ou VPN dele)</h4>
         <pre id="criado-passos"></pre>
+        <button id="copiar-passos" type="button">Copiar roteiro</button>
+        <p class="legenda">Documentação interativa das chamadas: <a href="/docs/">/docs/</a> (em "Authorize", o operador cola o token dele).</p>
         <button id="fechar-criado" type="button">Já copiei, fechar</button>
       </div>
 
@@ -108,7 +110,11 @@
             <button id="copiar-usuario-token" type="button">Copiar token</button>
           </div>
           <h4>Como o operador conecta</h4>
+          <label for="usuario-vm">Endereço da VM, para o comando ssh sair pronto (só nesta página, não é gravado)</label>
+          <input id="usuario-vm" type="text" maxlength="253" placeholder="IP_DA_VM" autocomplete="off" spellcheck="false">
           <pre id="usuario-passos"></pre>
+          <button id="copiar-roteiro" type="button">Copiar roteiro</button>
+          <p class="legenda">Documentação interativa das chamadas: <a href="/docs/">/docs/</a> (em "Authorize", o operador cola o token dele).</p>
           <button id="fechar-usuario-criado" type="button">Já copiei, fechar</button>
         </div>
 
