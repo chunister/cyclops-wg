@@ -9,6 +9,7 @@ let tokenCriado = ""; // idem; apagado ao fechar o aviso
 let usuarioToken = ""; // token do usuário recém-criado
 let usuarioChave = ""; // chave privada recém-gerada: o servidor não a guarda
 let usuarioNome = ""; // conta recém-criada, pra montar o roteiro
+let tokenOperador = ""; // nome do operador do token recém-criado
 
 const $ = (id) => document.getElementById(id);
 
@@ -149,6 +150,7 @@ async function carrega() {
 
 function fechaCriado() {
   tokenCriado = "";
+  tokenOperador = "";
   $("criado-token").textContent = "";
   $("criado-passos").textContent = "";
   $("criado-operador").textContent = "";
@@ -178,6 +180,7 @@ function montaPassosDoToken(token) {
 
 function mostraCriado(operador, token) {
   tokenCriado = token;
+  tokenOperador = operador;
   $("criado-operador").textContent = operador;
   $("criado-token").textContent = token;
   $("criado-passos").textContent = montaPassosDoToken(token);
@@ -315,7 +318,128 @@ function mostraUsuarioCriado(usuario, chave, token) {
   $("usuario-token").textContent = token;
   $("usuario-token-bloco").hidden = token === "";
   rendePassosDoUsuario();
+  carregaEnderecosDaVm();
+  $("baixar-script-usuario").textContent = token === "" ? "Baixar script (túnel)" : "Baixar script completo";
   $("usuario-criado").hidden = false;
+}
+
+// ---- Script pronto para o operador ----
+
+// O endereço digitado entra num script de shell: só passa IP ou nome de máquina.
+function enderecoSeguro(vm) {
+  const v = vm.trim();
+  return /^[A-Za-z0-9._:-]{1,253}$/.test(v) ? v : "IP_DA_VM";
+}
+
+function nomeSeguro(nome) {
+  return nome.replace(/[^A-Za-z0-9_.-]/g, "-");
+}
+
+// Linhas com as ações do operador sobre o pool dele: usam $TOKEN, $API e $PROXY.
+function linhasDasAcoesDoPool() {
+  return [
+    '  criar)',
+    '    curl -s -X POST "$API/pools" -H "Authorization: Bearer $TOKEN" -d \'{"tamanho": 2}\'; echo ;;',
+    '  ip)',
+    '    for i in 1 2 3 4; do curl -s --socks5-hostname "$TOKEN:x@$PROXY" https://ifconfig.me; echo; done ;;',
+    '  ver)',
+    '    curl -s "$API/pools/me" -H "Authorization: Bearer $TOKEN"; echo ;;',
+    '  liberar)',
+    '    curl -s -X DELETE "$API/pools/me" -H "Authorization: Bearer $TOKEN"; echo ;;',
+  ];
+}
+
+// Script só do token (sem SSH): para quem já tem o túnel ou roda na própria VM.
+function montaScriptDoToken(operador, token) {
+  const nome = nomeSeguro(operador);
+  return [
+    "#!/usr/bin/env bash",
+    "# Cyclops: acesso do operador " + nome + ". Contém o token: não compartilhe este arquivo.",
+    "# Uso: bash cyclops-" + nome + ".sh criar | ip | ver | liberar   (com o túnel SSH aberto)",
+    "set -eu",
+    "API=" + API_DO_OPERADOR,
+    "PROXY=" + PROXY_DO_OPERADOR,
+    "TOKEN='" + token + "'",
+    'case "${1:-ajuda}" in',
+    ...linhasDasAcoesDoPool(),
+    "  *)",
+    '    echo "uso: bash $0 criar | ip | ver | liberar"; exit 1 ;;',
+    "esac",
+    "",
+  ].join("\n");
+}
+
+// Script completo do usuário SSH: grava a chave, abre o túnel e, se houver
+// token, também cria o pool, confere o IP, lista e libera.
+function montaScriptDoUsuario(usuario, chave, token, vm) {
+  const destino = enderecoSeguro(vm);
+  const nome = nomeSeguro(usuario);
+  const linhas = [
+    "#!/usr/bin/env bash",
+    "# Cyclops: acesso do operador " + nome + ". Contém a chave privada" + (token === "" ? "" : " e o token") + ": não compartilhe este arquivo.",
+    "# Uso: bash cyclops-" + nome + ".sh [tunel [IP_DA_VM]]" + (token === "" ? "" : " | criar | ip | ver | liberar"),
+    "#   tunel   abre o túnel SSH (fica aberto: deixe este terminal assim)",
+    "set -eu",
+    "umask 077",
+    "API=" + API_DO_OPERADOR,
+    "PROXY=" + PROXY_DO_OPERADOR,
+    "USUARIO='" + nome + "'",
+    "VM_PADRAO='" + destino + "'",
+  ];
+  if (token !== "") linhas.push("TOKEN='" + token + "'");
+  linhas.push(
+    'CHAVE="$HOME/.ssh/cyclops-$USUARIO.key"',
+    'mkdir -p "$HOME/.ssh"',
+    'if [ ! -f "$CHAVE" ]; then',
+    "  cat > \"$CHAVE\" <<'CYCLOPS_CHAVE'",
+    chave.trimEnd(),
+    "CYCLOPS_CHAVE",
+    "fi",
+    'chmod 600 "$CHAVE"',
+    'case "${1:-tunel}" in',
+    "  tunel)",
+    '    echo "Túnel aberto enquanto este terminal ficar assim. Em outro terminal: bash $0 criar | ip | ver | liberar"',
+    '    exec ssh -i "$CHAVE" -o IdentitiesOnly=yes -N -L 1080:127.0.0.1:1080 -L 9090:127.0.0.1:9090 "$USUARIO@${2:-$VM_PADRAO}" ;;',
+  );
+  if (token !== "") linhas.push(...linhasDasAcoesDoPool());
+  linhas.push("  *)", '    echo "uso: bash $0 [tunel [IP_DA_VM]]' + (token === "" ? "" : " | criar | ip | ver | liberar") + '"; exit 1 ;;', "esac", "");
+  return linhas.join("\n");
+}
+
+// Baixa um texto como arquivo, sem passar por servidor: o conteúdo (chave e
+// token) nunca sai desta aba.
+function baixaArquivo(nome, texto) {
+  const url = URL.createObjectURL(new Blob([texto], { type: "text/x-shellscript" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = nome;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+// IPs do host, para o admin só escolher o endereço da VM. Falhou? O campo continua manual.
+async function carregaEnderecosDaVm() {
+  const lista = $("usuario-vm-opcoes");
+  lista.replaceChildren();
+  try {
+    const resp = await api("GET", "/admin/interfaces");
+    if (!resp.ok) return;
+    const itens = await resp.json();
+    for (const item of itens) {
+      const opcao = document.createElement("option");
+      opcao.value = item.ip;
+      opcao.textContent = item.interface;
+      lista.append(opcao);
+    }
+    if (itens.length > 0 && $("usuario-vm").value.trim() === "") {
+      $("usuario-vm").value = itens[0].ip;
+      rendePassosDoUsuario();
+    }
+  } catch (e) {
+    // sem lista: o admin digita
+  }
 }
 
 async function copia(texto, aviso) {
@@ -380,6 +504,8 @@ $("copiar-usuario-token").addEventListener("click", () => copia(usuarioToken, "T
 $("copiar-passos").addEventListener("click", () => copia($("criado-passos").textContent, "Roteiro copiado."));
 $("copiar-roteiro").addEventListener("click", () => copia($("usuario-passos").textContent, "Roteiro copiado."));
 $("usuario-vm").addEventListener("input", rendePassosDoUsuario);
+$("baixar-script-token").addEventListener("click", () => baixaArquivo("cyclops-" + nomeSeguro(tokenOperador) + ".sh", montaScriptDoToken(tokenOperador, tokenCriado)));
+$("baixar-script-usuario").addEventListener("click", () => baixaArquivo("cyclops-" + nomeSeguro(usuarioNome) + ".sh", montaScriptDoUsuario(usuarioNome, usuarioChave, usuarioToken, $("usuario-vm").value)));
 $("fechar-criado").addEventListener("click", fechaCriado);
 $("fechar-usuario-criado").addEventListener("click", fechaUsuarioCriado);
 $("tab-dashboard").addEventListener("click", () => selecionaAba("dashboard"));

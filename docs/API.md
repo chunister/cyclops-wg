@@ -236,6 +236,10 @@ curl -s -X DELETE http://127.0.0.1:9090/admin/usuarios/cyc-ana -H "Authorization
 - Se uma etapa falha, o que já foi criado é desfeito (token, config, conta).
 - `users.json` (`USERS_FILE`, 0600, ignorado pelo git) guarda usuário, descrição, data da chave, fingerprint e id do token.
 
+### `GET /admin/interfaces`: IPs desta máquina
+
+Só admin. Lista os IPv4 das interfaces do host (sem loopback, link-local nem interfaces internas do Docker), redes privadas primeiro: `[{"interface":"eth0","ip":"192.168.68.58"}]`. A página de admin usa para preencher o endereço da VM no script do operador.
+
 ### `GET /admin/dashboard`: retrato do painel
 
 Só o `ADMIN_TOKEN` vale (sem ele: `403`). Devolve num só JSON o que o dashboard do terminal mostra, para a aba Dashboard da página de admin consultar de tempos em tempos. Somente leitura, com `Cache-Control: no-store`.

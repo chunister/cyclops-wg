@@ -129,13 +129,13 @@ Open **http://127.0.0.1:9090/admin/** and paste the `ADMIN_TOKEN`. It has three 
 
 - **Dashboard**: the same panel as the terminal, with a live map (read-only).
 - **Tokens**: create and revoke operators.
-- **SSH users**: create tunnel-only access for operators (needs Linux and the controller running as root). On creation it shows the key and token once, with the operator's script ready (save the key, open the tunnel, create the pool); type the VM address so the `ssh` command comes filled in.
+- **SSH users**: create tunnel-only access for operators (needs Linux and the controller running as root). On creation it shows the key and token once, with the operator's script ready (save the key, open the tunnel, create the pool); the VM address comes prefilled with the machine's IP (editable) and the **Download script** button gives the operator a ready `.sh` (saves the key, opens the tunnel, brings the pool commands).
 
 Interactive API docs are at `http://127.0.0.1:9090/docs/`: the operator clicks "Authorize", pastes their token and tries the calls for their own pool.
 
 ### 10. Shut down
 
-In the terminal dashboard, `q` opens the confirmation: just quit (containers and proxy stay up) or quit removing all containers. To release only your pool: `curl -s -X DELETE http://127.0.0.1:9090/pools/me -H "Authorization: Bearer $TOKEN"`.
+Keep the terminal dashboard open while the pool service is in use: `q` asks twice, because quitting shuts down every active pool and removes all containers (operators lose the proxy). To release only your pool: `curl -s -X DELETE http://127.0.0.1:9090/pools/me -H "Authorization: Bearer $TOKEN"`.
 
 Dashboard keys: `r` rotates all servers, `p` pauses, `t` changes theme, `l` changes language, `i` shows where the proxy listens.
 

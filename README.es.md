@@ -129,13 +129,13 @@ Abra **http://127.0.0.1:9090/admin/** y pegue el `ADMIN_TOKEN`. Tiene tres pesta
 
 - **Dashboard**: el mismo panel de la terminal, con mapa en vivo (solo lectura).
 - **Tokens**: crear y revocar operadores.
-- **Usuarios SSH**: crear accesos solo de túnel para los operadores (exige Linux y el controlador como root). Al crear, muestra la clave y el token una sola vez, con el guion del operador listo (guardar la clave, abrir el túnel, crear el pool); escriba la dirección de la VM para que el `ssh` salga completo.
+- **Usuarios SSH**: crear accesos solo de túnel para los operadores (exige Linux y el controlador como root). Al crear, muestra la clave y el token una sola vez, con el guion del operador listo (guardar la clave, abrir el túnel, crear el pool); la dirección de la VM viene rellenada con la IP de la máquina (editable) y el botón **Descargar script** entrega al operador un `.sh` listo (guarda la clave, abre el túnel y trae los comandos del pool).
 
 La documentación interactiva de la API está en `http://127.0.0.1:9090/docs/`: el operador hace clic en "Authorize", pega su token y prueba las llamadas de su propio pool.
 
 ### 10. Terminar
 
-En el dashboard de la terminal, `q` abre la confirmación: solo salir (los contenedores y el proxy siguen activos) o salir eliminando todos los contenedores. Para liberar solo su pool: `curl -s -X DELETE http://127.0.0.1:9090/pools/me -H "Authorization: Bearer $TOKEN"`.
+Mantenga abierto el dashboard de la terminal mientras el servicio de pools esté en uso: `q` pide dos confirmaciones, porque salir apaga todos los pools activos y elimina todos los contenedores (los operadores pierden el proxy). Para liberar solo su pool: `curl -s -X DELETE http://127.0.0.1:9090/pools/me -H "Authorization: Bearer $TOKEN"`.
 
 Atajos del dashboard: `r` rota todos los servidores, `p` pausa, `t` cambia el tema, `l` cambia el idioma, `i` muestra dónde escucha el proxy.
 

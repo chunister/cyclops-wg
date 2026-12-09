@@ -196,3 +196,33 @@ func TestPaginaDeAdminEntregaRoteiroCompletoDoOperador(t *testing.T) {
 		}
 	}
 }
+
+// O admin baixa um script pronto pro operador (chave + túnel + próximos passos),
+// com o endereço da VM vindo das interfaces do host. Tudo sem HTML inline: a
+// CSP fechada continua valendo, e o download sai de um Blob.
+func TestPaginaDeAdminBaixaScriptDoOperador(t *testing.T) {
+	leia := func(arq string) string {
+		b, err := os.ReadFile(arq)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	html, js := leia("admin/index.html"), leia("admin/admin.js")
+	for _, id := range []string{"baixar-script-usuario", "baixar-script-token", "usuario-vm-opcoes"} {
+		if !strings.Contains(html, `id="`+id+`"`) {
+			t.Errorf("index.html sem o elemento #%s", id)
+		}
+	}
+	for _, quero := range []string{
+		"montaScriptDoUsuario", "montaScriptDoToken", "baixaArquivo", "new Blob", "/admin/interfaces",
+		"#!/usr/bin/env bash", "umask 077", "<<'CYCLOPS_CHAVE'", "enderecoSeguro",
+	} {
+		if !strings.Contains(js, quero) {
+			t.Errorf("admin.js deveria conter %q", quero)
+		}
+	}
+	if strings.Contains(html, "<script>") || strings.Contains(html, "onclick=") {
+		t.Error("a CSP não permite script inline")
+	}
+}
