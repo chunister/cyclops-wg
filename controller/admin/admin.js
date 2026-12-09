@@ -1,4 +1,4 @@
-// Página de administração: tokens de operador e usuários SSH. O ADMIN_TOKEN,
+// Página de administração: dashboard, tokens de operador e usuários SSH. O ADMIN_TOKEN,
 // os tokens e as chaves privadas recém-criadas vivem só em variáveis desta
 // aba: nada é gravado no navegador, e tudo o que vem do servidor entra na
 // página por textContent, nunca como HTML.
@@ -44,15 +44,17 @@ function mostraPainel(logado) {
 }
 
 function selecionaAba(nome) {
-  const usuarios = nome === "usuarios";
-  $("aba-tokens").hidden = usuarios;
-  $("aba-usuarios").hidden = !usuarios;
-  $("tab-tokens").className = usuarios ? "aba" : "aba ativa";
-  $("tab-usuarios").className = usuarios ? "aba ativa" : "aba";
-  $("tab-tokens").setAttribute("aria-pressed", String(!usuarios));
-  $("tab-usuarios").setAttribute("aria-pressed", String(usuarios));
+  for (const aba of ["dashboard", "tokens", "usuarios"]) {
+    const ativa = aba === nome;
+    $("aba-" + aba).hidden = !ativa;
+    $("tab-" + aba).className = ativa ? "aba ativa" : "aba";
+    $("tab-" + aba).setAttribute("aria-pressed", String(ativa));
+  }
+  document.body.classList.toggle("tela-larga", nome === "dashboard");
   mensagem("");
-  if (usuarios) carregaUsuarios();
+  if (nome === "dashboard") iniciaDashboard();
+  else paraDashboard();
+  if (nome === "usuarios") carregaUsuarios();
 }
 
 function sair() {
@@ -61,6 +63,7 @@ function sair() {
   fechaUsuarioCriado();
   $("lista").replaceChildren();
   $("lista-usuarios").replaceChildren();
+  limpaDashboard();
   $("admin-token").value = "";
   mensagem("");
   selecionaAba("tokens");
@@ -307,6 +310,7 @@ $("form-entrada").addEventListener("submit", async (evento) => {
   if (await carrega()) {
     mensagem("");
     mostraPainel(true);
+    selecionaAba("dashboard");
   } else {
     adminToken = "";
   }
@@ -349,6 +353,7 @@ $("copiar-chave").addEventListener("click", () => copia(usuarioChave, "Chave pri
 $("copiar-usuario-token").addEventListener("click", () => copia(usuarioToken, "Token copiado."));
 $("fechar-criado").addEventListener("click", fechaCriado);
 $("fechar-usuario-criado").addEventListener("click", fechaUsuarioCriado);
+$("tab-dashboard").addEventListener("click", () => selecionaAba("dashboard"));
 $("tab-tokens").addEventListener("click", () => selecionaAba("tokens"));
 $("tab-usuarios").addEventListener("click", () => selecionaAba("usuarios"));
 $("sair").addEventListener("click", sair);

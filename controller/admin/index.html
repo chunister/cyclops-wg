@@ -26,11 +26,40 @@
 
     <section id="painel" hidden>
       <nav id="abas" aria-label="Seções">
-        <button id="tab-tokens" type="button" class="aba ativa" aria-pressed="true">Tokens</button>
+        <button id="tab-dashboard" type="button" class="aba ativa" aria-pressed="true">Dashboard</button>
+        <button id="tab-tokens" type="button" class="aba" aria-pressed="false">Tokens</button>
         <button id="tab-usuarios" type="button" class="aba" aria-pressed="false">Usuários SSH</button>
       </nav>
 
-      <div id="aba-tokens">
+      <div id="aba-dashboard">
+        <div class="dash-topo">
+          <p id="dash-resumo" class="dash-resumo"></p>
+          <p id="dash-status" class="apagado" role="status"></p>
+        </div>
+        <div class="dash-grade">
+          <div class="painel-tui painel-do-mapa">
+            <h3>Mapa ao vivo · saída de cada gateway</h3>
+            <canvas id="dash-mapa" role="img" aria-label="Mapa-múndi com os operadores à esquerda e os gateways de cada um nos países de saída. As mesmas informações estão nas tabelas abaixo."></canvas>
+          </div>
+          <div class="dash-lateral">
+            <div class="painel-tui"><h3>Recursos</h3><div id="dash-recursos" class="mono"></div></div>
+            <div class="painel-tui"><h3>Operadores</h3><div id="dash-operadores"></div></div>
+            <div class="painel-tui">
+              <h3>Legenda</h3>
+              <p class="legenda-do-mapa"><span class="estado-saudavel">●</span> saudável <span class="estado-degradado">●</span> degradado <span class="estado-falhando">●</span> falhando <span class="estado-reparando">●</span> reparando</p>
+              <p class="legenda-do-mapa apagado">Pacote = conexão nova vista pelo balanceador. Anel tracejado = reserva. A posição é a do país do servidor VPN.</p>
+            </div>
+          </div>
+        </div>
+        <div id="dash-pools"></div>
+        <p id="dash-sem-pool" class="apagado" hidden>Nenhum pool ativo: crie um token e peça ao operador para abrir o pool dele.</p>
+        <div class="dash-grade-baixo">
+          <div class="painel-tui"><h3>Conexões recentes</h3><div id="dash-conexoes"></div><p id="dash-sem-conexoes" class="apagado" hidden>Nenhuma conexão ainda.</p></div>
+          <div class="painel-tui"><h3>Eventos</h3><div id="dash-eventos" class="mono"></div><p id="dash-sem-eventos" class="apagado" hidden>Nenhum evento ainda.</p></div>
+        </div>
+      </div>
+
+      <div id="aba-tokens" hidden>
       <h2>Criar token de operador</h2>
       <form id="form-novo" autocomplete="off">
         <label for="operador">Rótulo do operador (único, até 64 caracteres)</label>
@@ -101,5 +130,7 @@
   </main>
 
   <script src="admin.js"></script>
+  <script src="mapa.js"></script>
+  <script src="dashboard.js"></script>
 </body>
 </html>

@@ -122,3 +122,50 @@ func TestPaginaDeAdminTemAbaDeUsuariosComFaixasDeIdade(t *testing.T) {
 		t.Error("admin.js não pode escrever no console")
 	}
 }
+
+// A aba Dashboard espelha o terminal: lê /admin/dashboard de tempos em tempos,
+// desenha o mapa num <canvas> (sem biblioteca nem recurso externo) e respeita
+// quem prefere menos movimento.
+func TestPaginaDeAdminTemAbaDashboardComMapaAoVivo(t *testing.T) {
+	leia := func(arq string) string {
+		b, err := os.ReadFile(arq)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	html, js, mapa, css := leia("admin/index.html"), leia("admin/dashboard.js"), leia("admin/mapa.js"), leia("admin/admin.css")
+	for _, id := range []string{"tab-dashboard", "aba-dashboard", "dash-resumo", "dash-mapa", "dash-recursos", "dash-operadores", "dash-pools", "dash-conexoes", "dash-eventos", "dash-status"} {
+		if !strings.Contains(html, `id="`+id+`"`) {
+			t.Errorf("index.html sem o elemento #%s", id)
+		}
+	}
+	for _, quero := range []string{"dashboard.js", "mapa.js"} {
+		if !strings.Contains(html, quero) {
+			t.Errorf("index.html deveria carregar %s", quero)
+		}
+	}
+	for _, quero := range []string{"/admin/dashboard", "setTimeout", "document.hidden", "textContent", "no-store"} {
+		if !strings.Contains(js+leia("admin/admin.js"), quero) {
+			t.Errorf("o JS do dashboard deveria conter %q", quero)
+		}
+	}
+	for _, quero := range []string{"canvas", "prefers-reduced-motion", "requestAnimationFrame", "ResizeObserver"} {
+		if !strings.Contains(mapa, quero) {
+			t.Errorf("mapa.js deveria conter %q", quero)
+		}
+	}
+	for _, classe := range []string{".painel-tui", ".op-0", ".estado-saudavel", ".estado-degradado", ".estado-falhando", ".estado-reparando"} {
+		if !strings.Contains(css, classe) {
+			t.Errorf("admin.css deveria definir %s", classe)
+		}
+	}
+	for _, arq := range []string{"dashboard.js", "mapa.js"} {
+		src := leia("admin/" + arq)
+		for _, proibido := range []string{"innerHTML", "outerHTML", "insertAdjacentHTML", "eval(", "new Function", "localStorage", "sessionStorage", "document.cookie", "console.", "http://", "https://", "WebSocket", "EventSource"} {
+			if strings.Contains(src, proibido) {
+				t.Errorf("%s não pode usar %q", arq, proibido)
+			}
+		}
+	}
+}
