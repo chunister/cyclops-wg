@@ -397,6 +397,7 @@ func (c *Controlador) novoMux(ctx context.Context) *http.ServeMux {
 	c.registraRotasDeTokens(mux, ctx)
 	c.registraRotasDeUsuarios(mux, ctx)
 	c.registraRotaDoDashboard(mux, ctx)
+	c.registraRotaDeInterfaces(mux, ctx)
 	registraPaginaDeAdmin(mux)
 	registraDocs(mux)
 	return mux

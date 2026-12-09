@@ -1535,6 +1535,51 @@
           }
         }
       }
+    },
+    "/admin/interfaces": {
+      "get": {
+        "tags": [
+          "Admin"
+        ],
+        "summary": "Endereços IPv4 desta máquina (para o operador chegar por SSH)",
+        "security": [
+          {
+            "admin": []
+          }
+        ],
+        "description": "Lista os IPs das interfaces de rede do host (sem loopback, link-local nem interfaces internas do Docker), redes privadas primeiro. A página de admin usa isso para preencher o endereço da VM no script do operador. Somente leitura e sem cache.",
+        "responses": {
+          "200": {
+            "description": "Lista de endereços (vazia se nenhum serve)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "interface": {
+                        "type": "string",
+                        "example": "eth0"
+                      },
+                      "ip": {
+                        "type": "string",
+                        "example": "192.168.68.58"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "ADMIN_TOKEN ausente ou errado"
+          },
+          "403": {
+            "description": "ADMIN_TOKEN não configurado no controlador"
+          }
+        }
+      }
     }
   }
 }
