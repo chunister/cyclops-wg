@@ -171,10 +171,12 @@ func main() {
 	}
 	log.SetOutput(io.MultiWriter(destinos...))
 	dash.DefinirAoRenovar(func() { go ctrl.rotacionaTodos(ctx) })
-	dash.DefinirAoSair(func(removerContainers bool) {
-		if !removerContainers {
-			return
-		}
+	dash.DefinirResumoDaSaida(func() (int, int) {
+		ctrl.mu.Lock()
+		defer ctrl.mu.Unlock()
+		return resumoDaSaida(ctrl.pools)
+	})
+	dash.DefinirAoSair(func() {
 		// Roda síncrono, de propósito: o processo sai logo depois que esta
 		// função voltar (d.app.Stop() é chamado em seguida, dentro do
 		// próprio Dashboard), então a remoção precisa terminar antes disso.

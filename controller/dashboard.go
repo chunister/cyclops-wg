@@ -43,9 +43,10 @@ type Dashboard struct {
 	temaIndice   int
 	arquivoPrefs string
 
-	aoRenovar func()
-	aoSair    func(removerContainers bool)
-	pausado   bool
+	aoRenovar     func()
+	aoSair        func()
+	resumoDaSaida func() (pools, gateways int)
+	pausado       bool
 }
 
 // tema devolve a paleta ativa no momento.
@@ -334,45 +335,76 @@ func (d *Dashboard) DefinirAoRenovar(f func()) {
 	d.aoRenovar = f
 }
 
-// DefinirAoSair registra a função chamada quando o usuário confirma a saída
-// pelo modal de "q". removerContainers indica se o usuário escolheu também
-// derrubar os containers (gateways + balanceador) ou só fechar a tela e
-// deixar tudo rodando. Quem chama roda isso de forma síncrona, antes de
-// parar o app: remover os containers pode levar alguns segundos.
-func (d *Dashboard) DefinirAoSair(f func(removerContainers bool)) {
+// DefinirAoSair registra a função chamada quando o usuário confirma a saída.
+// Sair sempre desliga tudo: o controlador guarda os pools só em memória, então
+// com ele parado os containers viram órfãos e o proxy fica sem gestão. Quem
+// chama roda isso de forma síncrona, antes de parar o app: remover os
+// containers pode levar alguns segundos.
+func (d *Dashboard) DefinirAoSair(f func()) {
 	d.aoSair = f
 }
 
-// mostraConfirmacaoDeSaida substitui a tela principal por um modal com três
-// opções, em vez de sair na hora: evita derrubar o proxy sem querer com um
-// "q" apertado por engano, já que os containers continuam valendo mesmo com
-// o dashboard fechado.
-func (d *Dashboard) mostraConfirmacaoDeSaida() {
+// DefinirResumoDaSaida registra quem diz quantos pools e gateways estão ativos,
+// pra primeira pergunta de saída mostrar o tamanho do estrago.
+func (d *Dashboard) DefinirResumoDaSaida(f func() (pools, gateways int)) {
+	d.resumoDaSaida = f
+}
+
+// resumoDaSaida conta os pools com pelo menos um gateway e o total de gateways.
+func resumoDaSaida(pools map[string]*PoolOperador) (nPools, nGateways int) {
+	for _, p := range pools {
+		if len(p.Slots) > 0 {
+			nPools++
+			nGateways += len(p.Slots)
+		}
+	}
+	return nPools, nGateways
+}
+
+// confirmaSaida monta um modal de duas opções, com a segunda ("voltar") focada
+// por padrão: um Enter apertado sem querer nunca desliga nada.
+func (d *Dashboard) confirmaSaida(pagina, texto, sim, nao string, aoConfirmar func()) {
 	t := d.tema()
 	modal := tview.NewModal().
-		SetText(T("confirm_quit_text")).
+		SetText(texto).
 		SetBackgroundColor(t.Fundo).
 		SetTextColor(t.Texto).
 		SetButtonBackgroundColor(t.Apagado).
 		SetButtonTextColor(t.Branco).
-		AddButtons([]string{T("confirm_quit_only"), T("confirm_quit_remove"), T("confirm_quit_cancel")}).
-		SetDoneFunc(func(indice int, rotulo string) {
-			switch indice {
-			case 0: // só sair
-				if d.aoSair != nil {
-					d.aoSair(false)
-				}
-				d.app.Stop()
-			case 1: // sair e remover os containers
-				if d.aoSair != nil {
-					d.aoSair(true)
-				}
-				d.app.Stop()
-			default: // cancelar
-				d.pages.RemovePage("sair")
+		AddButtons([]string{sim, nao}).
+		SetFocus(1).
+		SetDoneFunc(func(indice int, _ string) {
+			d.pages.RemovePage(pagina)
+			if indice == 0 {
+				aoConfirmar()
 			}
 		})
-	d.pages.AddPage("sair", modal, true, true)
+	d.pages.AddPage(pagina, modal, true, true)
+}
+
+// desligaETermina remove os containers e para o dashboard.
+func (d *Dashboard) desligaETermina() {
+	if d.aoSair != nil {
+		d.aoSair()
+	}
+	d.app.Stop()
+}
+
+// mostraConfirmacaoDeSaida pergunta antes de sair, e como sair desliga todos
+// os pools ativos, pergunta duas vezes: a primeira com os números, a segunda
+// como última chance. Sem nenhum pool ativo, uma pergunta só basta.
+func (d *Dashboard) mostraConfirmacaoDeSaida() {
+	pools, gateways := 0, 0
+	if d.resumoDaSaida != nil {
+		pools, gateways = d.resumoDaSaida()
+	}
+	if pools == 0 {
+		d.confirmaSaida("sair", T("confirm_quit_empty_text"), T("confirm_quit_empty_yes"), T("confirm_quit_cancel"), d.desligaETermina)
+		return
+	}
+	d.confirmaSaida("sair", T("confirm_quit_text", pools, gateways), T("confirm_quit_continue"), T("confirm_quit_cancel"), func() {
+		d.confirmaSaida("sair2", T("confirm_quit2_text"), T("confirm_quit2_yes"), T("confirm_quit2_back"), d.desligaETermina)
+	})
 }
 
 // mostraConfirmacaoDeRenovar pergunta antes de disparar a rotação completa:
