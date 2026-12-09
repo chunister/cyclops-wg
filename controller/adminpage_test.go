@@ -219,6 +219,8 @@ func TestPaginaDeAdminBaixaScriptDoOperador(t *testing.T) {
 		"#!/usr/bin/env bash", "umask 077", "<<'CYCLOPS_CHAVE'", "enderecoSeguro",
 		// portas locais configuráveis: quem testa na mesma máquina do servidor (WSL) já tem 1080/9090 ocupadas
 		"PORTA_API", "PORTA_PROXY",
+		// os comandos do pool dizem se deu certo e por que não (túnel fechado, token errado)
+		"chama()", "%{http_code}", "O túnel está aberto?",
 	} {
 		if !strings.Contains(js, quero) {
 			t.Errorf("admin.js deveria conter %q", quero)

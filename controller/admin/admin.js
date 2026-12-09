@@ -335,17 +335,37 @@ function nomeSeguro(nome) {
   return nome.replace(/[^A-Za-z0-9_.-]/g, "-");
 }
 
+const Q = "'"; // aspa simples do shell
+
+// Função de shell que chama a API do controlador e diz o resultado: sem ela,
+// um túnel fechado ou um 204 (sem corpo) deixam o terminal mudo.
+function linhasDoAuxiliar() {
+  return [
+    "chama() {",
+    "  corpo=$(mktemp)",
+    '  codigo=$(curl -sS -o "$corpo" -w ' + Q + '%{http_code}' + Q + ' -X "$1" "$API$2" -H "Authorization: Bearer $TOKEN" ${3:+-d "$3"}) || {',
+    '    echo "Não consegui falar com $API. O túnel está aberto? (bash $0 tunel, em outro terminal)" >&2; rm -f "$corpo"; exit 1; }',
+    '  cat "$corpo"; [ -s "$corpo" ] && echo',
+    '  rm -f "$corpo"',
+    '  case "$codigo" in',
+    '    2*) echo "ok (HTTP $codigo)" >&2 ;;',
+    '    *) echo "erro: HTTP $codigo" >&2; exit 1 ;;',
+    "  esac",
+    "}",
+  ];
+}
+
 // Linhas com as ações do operador sobre o pool dele: usam $TOKEN, $API e $PROXY.
 function linhasDasAcoesDoPool() {
   return [
-    '  criar)',
-    '    curl -s -X POST "$API/pools" -H "Authorization: Bearer $TOKEN" -d \'{"tamanho": 2}\'; echo ;;',
-    '  ip)',
-    '    for i in 1 2 3 4; do curl -s --socks5-hostname "$TOKEN:x@$PROXY" https://ifconfig.me; echo; done ;;',
-    '  ver)',
-    '    curl -s "$API/pools/me" -H "Authorization: Bearer $TOKEN"; echo ;;',
-    '  liberar)',
-    '    curl -s -X DELETE "$API/pools/me" -H "Authorization: Bearer $TOKEN"; echo ;;',
+    "  criar)",
+    "    chama POST /pools " + Q + '{"tamanho": 2}' + Q + " ;;",
+    "  ip)",
+    '    for i in 1 2 3 4; do curl -sS --socks5-hostname "$TOKEN:x@$PROXY" https://ifconfig.me || { echo "Proxy inacessível em $PROXY. O túnel está aberto?" >&2; exit 1; }; echo; done ;;',
+    "  ver)",
+    "    chama GET /pools/me ;;",
+    "  liberar)",
+    "    chama DELETE /pools/me ;;",
   ];
 }
 
@@ -362,6 +382,7 @@ function montaScriptDoToken(operador, token) {
     'API="http://127.0.0.1:$PORTA_API"',
     'PROXY="127.0.0.1:$PORTA_PROXY"',
     "TOKEN='" + token + "'",
+    ...linhasDoAuxiliar(),
     'case "${1:-ajuda}" in',
     ...linhasDasAcoesDoPool(),
     "  *)",
@@ -401,6 +422,7 @@ function montaScriptDoUsuario(usuario, chave, token, vm) {
     "CYCLOPS_CHAVE",
     "fi",
     'chmod 600 "$CHAVE"',
+    ...linhasDoAuxiliar(),
     'case "${1:-tunel}" in',
     "  tunel)",
     '    echo "Túnel aberto enquanto este terminal ficar assim. Em outro terminal: bash $0 criar | ip | ver | liberar"',
