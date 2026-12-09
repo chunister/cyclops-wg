@@ -16,7 +16,7 @@ Each operator gets a **token** and their own gateway pool, isolated from the oth
 
 | What | Detail |
 |---|---|
-| System | Linux (Debian 13, Kali and Ubuntu tested). Windows and macOS cannot be the host. |
+| System | Linux (Debian 13, Kali and Ubuntu 26.04, including on WSL2, tested). Windows and macOS cannot be the host. |
 | Kernel | WireGuard module (`sudo modprobe wireguard`) |
 | Docker | Engine 27+ with socket access (use `sudo` or join the `docker` group) |
 | Go | Only to build the controller. `go.mod` asks for 1.26; `go build` downloads the right toolchain by itself |
@@ -83,9 +83,10 @@ Both must end with `ok`.
 ```bash
 cd controller
 go build -o controller .
-set -a && source ../.env && set +a
-sudo -E ./controller
+sudo bash -c 'set -a && source ../.env && set +a && exec ./controller'
 ```
+
+The `.env` is loaded inside the `sudo` on purpose: `sudo -E` does not work on Ubuntu 26.04 (`sudo-rs` does not support `-E`, and the controller would start without the variables).
 
 The first time it builds the gateway and balancer images (a few minutes). Then the terminal becomes a live dashboard. Leave it open and use **another terminal** for the next steps.
 

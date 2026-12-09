@@ -16,7 +16,7 @@ Cada operador tiene un **token** y su propio pool de gateways, aislado de los de
 
 | Qué | Detalle |
 |---|---|
-| Sistema | Linux (Debian 13, Kali y Ubuntu probados). Windows y macOS no sirven de host. |
+| Sistema | Linux (Debian 13, Kali y Ubuntu 26.04, incluso en WSL2, probados). Windows y macOS no sirven de host. |
 | Kernel | Módulo WireGuard (`sudo modprobe wireguard`) |
 | Docker | Engine 27+ con acceso al socket (use `sudo` o entre al grupo `docker`) |
 | Go | Solo para compilar el controlador. El `go.mod` pide 1.26; `go build` descarga el toolchain correcto solo |
@@ -83,9 +83,10 @@ Ambas deben terminar con `ok`.
 ```bash
 cd controller
 go build -o controller .
-set -a && source ../.env && set +a
-sudo -E ./controller
+sudo bash -c 'set -a && source ../.env && set +a && exec ./controller'
 ```
+
+El `.env` se carga dentro del `sudo` a propósito: `sudo -E` no funciona en Ubuntu 26.04 (`sudo-rs` no soporta `-E` y el controlador arrancaría sin las variables).
 
 La primera vez construye las imágenes del gateway y del balanceador (unos minutos). Luego la terminal se convierte en un dashboard en vivo. Déjela abierta y use **otra terminal** para los siguientes pasos.
 
