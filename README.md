@@ -2,81 +2,83 @@
 
 [English](README.en.md) · [Español](README.es.md)
 
-Gateways WireGuard com entrada SOCKS5 e troca de saída em tempo de execução.
+Proxy SOCKS5 que distribui as conexões entre vários gateways WireGuard e deixa trocar o IP de saída a qualquer momento, sem derrubar nada.
 
-Um ponto de entrada SOCKS5 distribui as conexões entre vários containers. Cada container mantém um túnel WireGuard para um servidor diferente. Os servidores podem ser trocados sem rebuild da imagem e sem derrubar o stack.
-
-## 🌱 Origem
-
-A ideia veio do projeto [tatu-rotate](https://github.com/marciosouza20/tatu-rotate), que usa OpenVPN da Surfshark com Privoxy e Mubeng. Este projeto muda a arquitetura: usa WireGuard, SOCKS5 nativo e controle em tempo de execução.
-
-## 📋 Requisitos no host
-
-Em Debian 13, Kali GNU/Linux atual ou Ubuntu, `sudo scripts/install-deps.sh` instala tudo isto de uma vez (Docker, Compose v2, Go e o módulo WireGuard). Em outra distro, ou se preferir instalar na mão, segue a lista:
-
-- Kernel Linux com o módulo WireGuard carregado (`sudo modprobe wireguard`). O `wireguard-tools` (`wg`) em si só é usado dentro do container do gateway, instalado pelo próprio `Dockerfile`. Não precisa instalar no host, mas a [página de instalação](https://www.wireguard.com/install/) existe se quiser testar fora do projeto. Testado em Kali GNU/Linux 2025.4, kernel `6.16.8+kali-amd64`.
-- [Docker Engine](https://docs.docker.com/engine/install/) 27 ou mais recente, com Compose v2 (para o teste rápido) e acesso ao socket do Docker (para o controlador). Testado com Docker `27.5.1+dfsg4` e Docker Compose `v2.32.4-3`.
-- [Go](https://go.dev/doc/install), só para compilar o controlador. O `go.mod` pede Go 1.26 (puxado pelo SDK do Docker); com `GOTOOLCHAIN=auto` (padrão do Go 1.21+), o próprio `go build` baixa o toolchain certo se o instalado for mais antigo. Testado com `go1.26.3`.
-- Conta na [Surfshark](https://surfshark.club/friend/adjVkuXB), pra gerar a chave WireGuard usada no `.env` (veja "Configuração" abaixo). Esse link ("You got a gift from a friend") dá um bônus de indicação na hora de criar a conta.
-
-## ✅ Status
-
-Testado de ponta a ponta no Kali e em um Debian 13: túnel WireGuard real, balanceador SOCKS5 funcionando com curl e com o Burp, troca de servidor sem derrubar o container, e o controlador subindo o conjunto completo (10 gateways ativos mais 3 reserva) contra um Docker de verdade. A promoção automática também foi testada derrubando um gateway ativo de propósito:
-
-```bash
-docker kill cyclops-gw-1
+```
+cliente ──SOCKS5──▶ balanceador ──▶ gateway 1 ── WireGuard ──▶ servidor VPN A ──▶ internet
+ (token)            (round-robin)  ▶ gateway 2 ── WireGuard ──▶ servidor VPN B ──▶ internet
+                                   ▶ reservas (já com túnel aberto, prontas pra assumir)
 ```
 
-Uma reserva assumiu o lugar dele, e o gateway derrubado foi reiniciado e apontado para outro servidor em segundo plano.
+Cada operador tem um **token** e o próprio pool de gateways, isolado dos outros. Se um gateway falha ou fica lento, uma reserva assume e o defeituoso é trocado de servidor em segundo plano.
 
-## 🧩 Peças
+## 📋 Requisitos
 
-- **Gateway** (`gateway/`): um container por saída, com WireGuard, microsocks e uma verificação do IP de saída via `healthcheck.sh`. O `switch-server.sh`, rodado com `docker exec`, troca o servidor do túnel sem reiniciar o container.
-- **Balanceador** (`balancer/`): servidor SOCKS5 próprio em Go (só o comando CONNECT), com um pool de gateways separado por operador. A porta compartilhada exige usuário/senha SOCKS5 (usuário = token do operador, veja "Pools e operadores" abaixo). Escolhe um gateway saudável do pool por conexão, em round-robin. Testa cada gateway a cada `HEALTH_INTERVAL` segundos e tira da rotação o que falhar `HEALTH_FAILS` vezes seguidas. Expõe `GET /status` com o estado de cada gateway de cada pool. Essa API fica só em `127.0.0.1` e exige um segredo que o controlador gera a cada subida.
-- **Controlador** (`controller/`): roda direto no host, não em container, e fala com o Docker pela API oficial. Não sobe nenhum gateway no boot: cada operador pede o próprio pool sob demanda (`POST /pools`, autenticado por token), até um teto global de `MAX_GATEWAYS` containers somando todos os pools. Cada pool tem `SPARE_PER_POOL` reservas próprias, já com túnel aberto. Quando um ativo de um pool falha repetidas vezes (ou fica "degradado" — ping alto, sem falha de verdade — por mais de `DEGRADED_PROMOTE_AFTER` segundos), o controlador promove uma reserva saudável daquele mesmo pool, atualiza o balanceador, e troca o servidor do que falhou em segundo plano, respeitando um tempo de espera (`SERVER_COOLDOWN`) antes de reaproveitar aquele servidor. Com `LATENCY_TOP_SERVERS` ligado, essa escolha de servidor (na criação de um pool, numa promoção ou numa rotação) fica restrita aos N com menor ping médio: o controlador pinga o `Endpoint` de cada servidor do catálogo (sem precisar montar o túnel), guarda uma média móvel em `LATENCY_FILE` e atualiza ela sem parar a cada `LATENCY_CHECK_INTERVAL` segundos.
+| O quê | Detalhe |
+|---|---|
+| Sistema | Linux (Debian 13, Kali ou Ubuntu testados). Windows e macOS não servem de host. |
+| Kernel | Módulo WireGuard (`sudo modprobe wireguard`) |
+| Docker | Engine 27+ com acesso ao socket (use `sudo` ou entre no grupo `docker`) |
+| Go | Só para compilar o controlador. O `go.mod` pede 1.26; o `go build` baixa o toolchain certo sozinho |
+| Conta Surfshark | Para gerar a chave WireGuard ([crie aqui](https://surfshark.club/friend/adjVkuXB), o link dá bônus de indicação) |
 
-## 🔑 Pools e operadores
+## 🚀 Passo a passo (1 usuário, completo)
 
-Não existe acesso anônimo ao proxy: todo operador precisa de um token, gerado pelo admin com `scripts/add-token.sh "rótulo"`. Com o token, o operador pede o próprio pool de gateways sob demanda (`POST /pools`), isolado dos outros operadores — serve pra usar o proxy em várias operações ao mesmo tempo (Burp, um script que precisa trocar de IP a cada rodada, navegação manual, uma ferramenta de enumeração via `socks5h`...) sem uma pisar no IP de saída da outra. Detalhes e exemplos de `curl` em [`docs/API.md`](docs/API.md).
-
-## 🔒 Acesso: SSH ou VPN
-
-O desenho assume que os operadores chegam por **túnel SSH ou VPN**, sem terminal na VM e sem portas abertas para a internet. Por padrão, o proxy (`SOCKS_BIND_IP`) e a API do controlador (`CONTROLLER_BIND_IP`) escutam só em `127.0.0.1`:
-
-```bash
-ssh -N -L 9090:127.0.0.1:9090 -L 1080:127.0.0.1:1080 operador@IP_DA_VM
-curl -s -X POST http://127.0.0.1:9090/pools -H "Authorization: Bearer SEU_TOKEN" -d '{"tamanho": 2}'
-curl -sS --socks5-hostname SEU_TOKEN:x@127.0.0.1:1080 https://ifconfig.me
-```
-
-Com VPN, coloque o IP da interface dela em `SOCKS_BIND_IP` e `CONTROLLER_BIND_IP`. O token trafega em texto puro (usuário/senha SOCKS5 e `Bearer` em HTTP), então o túnel é o que o cifra: não exponha `1080` nem `9090` direto à internet. Cada operador só vê e mexe no próprio pool (`/pools/me*`); o admin usa o `ADMIN_TOKEN` para `GET /status` e `POST /rotate`. O passo a passo completo, com o `sshd_config` para contas só de túnel, está em [`docs/API.md`](docs/API.md).
-
-## 🛠️ Stack
-
-- Linguagem: Go, tanto no balanceador quanto no controlador.
-- Gateway: Debian 13 slim com `wireguard-tools` e `microsocks`.
-- Orquestração: a API do Docker em Go (`github.com/docker/docker/client`), não `docker compose`, porque o controlador precisa criar e inspecionar containers de forma dinâmica.
-
-## ⚙️ Configuração
-
-1. Copie `.env.example` para `.env`.
-2. Gere a chave WireGuard no painel da Surfshark e preencha `WG_PRIVATE_KEY` no `.env`. O `WG_ADDRESS` já vem com o valor que a Surfshark costuma atribuir (`10.14.0.2/16`); confira se bate com o `Address` do seu `.conf` baixado e só troque se for diferente.
-3. Os servidores em `servers/` já vêm prontos no repositório. Só baixe `.conf` novos e rode `scripts/extract-peer.sh` se quiser adicionar servidores além dos que já estão lá.
-
-### ⚡ Teste rápido com 1 gateway
-
-Preencha também `GATEWAY1_SERVER` no `.env`, com o nome de um arquivo de `servers/` sem a extensão. Depois:
+### 1. Baixar o projeto
 
 ```bash
-docker compose up --build -d
-curl -s --socks5-hostname "teste-docker-compose:x@127.0.0.1:1080" http://ip-api.com/json
+git clone https://github.com/chunister/cyclops-wg.git
+cd cyclops-wg
 ```
 
-(`teste-docker-compose` é o `BOOTSTRAP_TOKEN` padrão deste teste rápido, só pra esse único gateway; o resto do SOCKS5 sempre exige um token de verdade, veja "Pools e operadores" acima.)
+Para atualizar depois: `git pull`.
 
-### 🚀 Execução completa, com pools sob demanda
+### 2. Instalar as dependências
 
-Carregue o módulo WireGuard no host (`sudo modprobe wireguard`), exporte as variáveis do `.env` e rode o controlador:
+Em Debian, Kali ou Ubuntu, um comando instala Docker, Go e o módulo WireGuard:
+
+```bash
+sudo scripts/install-deps.sh
+```
+
+Em outra distro, instale à mão o que está na tabela acima. Confira:
+
+```bash
+docker --version && go version && sudo modprobe wireguard && echo "wireguard ok"
+```
+
+### 3. Pegar a chave WireGuard
+
+No painel da Surfshark, gere a chave WireGuard manual do seu dispositivo e anote a **chave privada** e o `Address` do `.conf` (costuma ser `10.14.0.2/16`).
+
+### 4. Configurar o `.env`
+
+```bash
+cp .env.example .env
+```
+
+O mínimo para funcionar são três linhas. Abra o `.env` e ajuste:
+
+```bash
+WG_PRIVATE_KEY=<sua-chave-privada>      # do passo 3
+WG_ADDRESS=10.14.0.2/16                 # o Address do seu .conf
+ADMIN_TOKEN=<valor-longo-e-aleatorio>   # gere com: openssl rand -hex 24
+```
+
+Todo o resto tem padrão seguro (tudo escuta só em `127.0.0.1`). O `.env` nunca vai para o git. Opcional: `DASH_LANG=pt-br` deixa o dashboard do terminal em português.
+
+### 5. Rodar os testes
+
+Não dependem de Docker nem de chave WireGuard (os de integração se pulam sozinhos) e levam alguns segundos:
+
+```bash
+(cd balancer && go test ./...)
+(cd controller && go test ./...)
+```
+
+Os dois devem terminar com `ok`.
+
+### 6. Subir o controlador
 
 ```bash
 cd controller
@@ -85,20 +87,101 @@ set -a && source ../.env && set +a
 sudo -E ./controller
 ```
 
-O controlador precisa de privilégio para falar com o Docker (ou que seu usuário esteja no grupo `docker`), e vai gerenciar os containers direto, sem `docker-compose.yml`.
+Na primeira vez ele constrói as imagens do gateway e do balanceador (leva alguns minutos). Depois o terminal vira um dashboard ao vivo. Deixe-o aberto e use **outro terminal** para os próximos passos.
 
-Por padrão, o terminal onde o controlador roda vira um dashboard ao vivo: um resumo no topo (quantos ativos e reservas estão saudáveis, há quanto tempo está no ar), um painel de uso de CPU e RAM do host, mais upload e download atuais do proxy (medidos no próprio balanceador, via `GET /throughput`), duas tabelas lado a lado com os gateways ativos e os reserva de todos os pools (gateway, operador dono do pool, servidor, IP interno, IP de saída do WireGuard, ping do último health check com cor por faixa (verde, amarelo, vermelho), há quanto tempo o servidor mudou pela última vez, falhas seguidas, estado, que também vira "degraded" quando a conexão está ok mas lenta), uma tabela com as últimas conexões vistas pelo balanceador (hora, origem do cliente, destino, qual gateway atendeu, o IP de saída dele e o operador dono do pool, até `CONN_HISTORY` linhas), e um painel de eventos embaixo com o mesmo log que antes ia pro terminal cru. Atalhos: `q` ou `Ctrl-C` abre uma confirmação com três opções: só sair (os containers continuam rodando e o proxy continua no ar), sair e remover todos os containers, ou cancelar; `r` pede confirmação (padrão "não") antes de disparar uma rotação completa (troca o servidor de todos os gateways de uma vez, mesmo os que não falharam); a mesma rotação também pode rodar sozinha a cada `FULL_ROTATE_INTERVAL` segundos (0 desliga, é o padrão); `p` pausa e retoma a atualização da tela (os containers continuam normalmente); `c` limpa o painel de eventos; `i` mostra em qual(is) endereço(s) o proxy SOCKS5 está acessível no host (local, rede interna, todas as interfaces, conforme `SOCKS_BIND_IP` no `.env`; o padrão é só local); `l`/`L` troca o idioma da tela pra frente/trás (inglês, português, espanhol), o mesmo que `DASH_LANG` define no arranque (`en` por padrão, pensando em publicar o projeto em inglês); `t`/`T` troca a paleta de cores do dashboard pra frente/trás, entre 10 temas (o original, Dracula, Nord, Solarized Dark, Gruvbox Dark, alto contraste, Monokai, One Dark, Tokyo Night e Catppuccin Mocha). O idioma e o tema atuais aparecem no canto direito da primeira linha do resumo, e ficam salvos em `PREFS_FILE` (`./dashboard-prefs.json` por padrão) pra abrir no mesmo estado na próxima execução; depois da primeira troca pelo teclado, esse arquivo passa a valer mais que `DASH_LANG`. Além da tela, o mesmo log também é gravado em `LOG_FILE` (`./controller.log` por padrão, `""` desliga), útil pra revisar depois de um teste de carga, quando o painel de eventos (só guarda as últimas 500 linhas) ou o terminal ficam difíceis de acompanhar ao vivo. Para rodar sem essa tela (por exemplo, atrás de `nohup` ou um serviço systemd, sem terminal interativo), defina `DASHBOARD=0` no `.env` e acompanhe pelo `curl -s http://127.0.0.1:9090/status -H "Authorization: Bearer $ADMIN_TOKEN"` em vez disso (defina `ADMIN_TOKEN` no `.env`; sem ele esse endpoint fica desabilitado). Esse e os outros endpoints (IPs de saída atuais, previsão do próximo IP, disparo de rotação completa por script) estão documentados em [`docs/API.md`](docs/API.md).
+### 7. Criar o token do operador
 
-## ⚠️ Limitações conhecidas
+```bash
+scripts/add-token.sh "meu-operador"
+```
 
-O balanceador só implementa o comando `CONNECT` do SOCKS5, que é TCP. O WebRTC do navegador usa STUN sobre UDP para descobrir o IP público, e esse tráfego não passa pelo túnel: ele sai direto pela internet, revelando o IP real do usuário mesmo com o proxy configurado.
+Copia o token impresso na tela (ele só aparece essa vez). O controlador relê o arquivo sozinho, sem reiniciar.
 
-Testado em [ipleak.net](https://ipleak.net): o IP de saída HTTP e o DNS mostraram o servidor WireGuard correto, sem vazamento. O teste de WebRTC mostrou o IP real do provedor de internet.
+Alternativa: na página de admin (passo 9), aba **Tokens**, que ao criar já mostra o roteiro pronto para entregar ao operador (criar o pool, conferir o IP, liberar), com botão de copiar.
 
-Mitigação disponível hoje: desative o WebRTC no navegador que for usar com o cyclops-wg. No Chromium não existe um botão nativo para isso; funciona com uma extensão que bloqueia WebRTC, ou trocando para um navegador que permita desativar por configuração, como o Firefox (`about:config`, `media.peerconnection.enabled = false`).
+### 8. Criar o pool e usar o proxy
 
-Para uma próxima rodada: o balanceador pode ganhar suporte a `UDP ASSOCIATE`, ou o host pode bloquear UDP de saída fora do túnel por regra de firewall, para derrubar o WebRTC em vez de deixá-lo vazar.
+```bash
+TOKEN=<token-do-passo-7>
 
-## 📄 Licença
+# pede 2 gateways ativos (+ 2 reservas, por padrão)
+curl -s -X POST http://127.0.0.1:9090/pools -H "Authorization: Bearer $TOKEN" -d '{"tamanho": 2}'
 
-[GPLv3](LICENSE). Se código do projeto original for reaproveitado, é preciso manter o aviso de copyright exigido pela licença BSD-2-Clause do original.
+# seu IP de verdade, para comparar
+curl -s https://ifconfig.me; echo
+
+# IP de saída pelo proxy: repita algumas vezes, os IPs se alternam entre os gateways
+curl -sS --socks5-hostname $TOKEN:x@127.0.0.1:1080 https://ifconfig.me; echo
+```
+
+O usuário SOCKS5 é o token e a senha é ignorada (`x`). No navegador, Burp ou `proxychains`, aponte para SOCKS5 `127.0.0.1:1080` com esse usuário. Use sempre `socks5h`/`--socks5-hostname` para o DNS também sair pelo túnel.
+
+### 8.1. Conferir que deu certo
+
+- O IP do proxy é **diferente** do seu e muda entre as chamadas.
+- No dashboard do terminal os gateways aparecem como `saudável`, com IP de saída preenchido.
+- `curl -s http://127.0.0.1:9090/pools/me -H "Authorization: Bearer $TOKEN"` lista os gateways do seu pool.
+
+### 9. Ver o dashboard web
+
+Abra **http://127.0.0.1:9090/admin/** e cole o `ADMIN_TOKEN`. Tem três abas:
+
+- **Dashboard**: o mesmo painel do terminal, com mapa ao vivo (somente leitura).
+- **Tokens**: criar e revogar operadores.
+- **Usuários SSH**: criar acessos só de túnel para os operadores (exige Linux e controlador como root). Ao criar, mostra a chave e o token uma única vez, com o roteiro do operador pronto (salvar a chave, abrir o túnel, criar o pool); digite o endereço da VM para o `ssh` sair preenchido.
+
+A documentação interativa da API fica em `http://127.0.0.1:9090/docs/`: o operador clica em "Authorize", cola o token dele e testa as chamadas do próprio pool.
+
+### 10. Encerrar
+
+No dashboard do terminal, `q` abre a confirmação: só sair (os containers e o proxy continuam no ar) ou sair removendo todos os containers. Para liberar só o seu pool: `curl -s -X DELETE http://127.0.0.1:9090/pools/me -H "Authorization: Bearer $TOKEN"`.
+
+Atalhos do dashboard: `r` rotaciona todos os servidores, `p` pausa, `t` troca o tema, `l` troca o idioma, `i` mostra onde o proxy escuta.
+
+## 🔒 Acesso remoto
+
+O desenho assume **túnel SSH ou VPN**: nada fica exposto à internet. De outra máquina:
+
+```bash
+ssh -N -L 9090:127.0.0.1:9090 -L 1080:127.0.0.1:1080 operador@IP_DA_VM
+```
+
+Com o túnel aberto, os comandos do passo 8 funcionam iguais. O token trafega em texto puro, então **não exponha `1080` nem `9090` direto**. O passo a passo das contas SSH só de túnel, e todos os endpoints, estão em [`docs/API.md`](docs/API.md).
+
+## ⚙️ Configuração além do mínimo
+
+Os valores mais usados (todos comentados no [`.env.example`](.env.example)):
+
+| Variável | Padrão | Para quê |
+|---|---|---|
+| `SPARE_PER_POOL` | `2` | Reservas por pool, prontas para assumir |
+| `MAX_GATEWAYS` | `15` | Teto de containers somando todos os pools |
+| `HEALTH_INTERVAL` / `HEALTH_FAILS` | `15` / `3` | Cada quantos segundos testa e quantas falhas tiram um gateway |
+| `FULL_ROTATE_INTERVAL` | `0` | Rotação automática de todos os servidores (segundos; 0 desliga) |
+| `SOCKS_BIND_IP` / `CONTROLLER_BIND_IP` | `127.0.0.1` | Onde escutam o proxy e a API (use o IP da VPN, se tiver) |
+| `DASHBOARD` | `1` | `0` roda sem a tela, para `nohup` ou systemd |
+
+## 🧪 Teste rápido sem o controlador (opcional)
+
+Para validar só a chave WireGuard com 1 gateway: preencha `GATEWAY1_SERVER` no `.env` (nome de um arquivo de `servers/` sem `.conf`) e rode:
+
+```bash
+docker compose up --build -d
+curl -s --socks5-hostname "teste-docker-compose:x@127.0.0.1:1080" http://ip-api.com/json
+docker compose down
+```
+
+## 🧩 Peças
+
+- **Gateway** (`gateway/`): um container por saída, com WireGuard e microsocks.
+- **Balanceador** (`balancer/`): servidor SOCKS5 em Go (comando `CONNECT`), um pool por operador.
+- **Controlador** (`controller/`): roda no host, fala com o Docker, cria os pools, promove reservas e serve a API, a página de admin e o dashboard.
+- **`servers/`**: catálogo de servidores WireGuard já pronto. Para adicionar outros, baixe os `.conf` e rode `scripts/extract-peer.sh`.
+
+## ⚠️ Limitação conhecida
+
+Só TCP (`CONNECT`). O WebRTC do navegador usa UDP e **vaza o IP real** mesmo com o proxy. Desative o WebRTC no navegador (Firefox: `about:config`, `media.peerconnection.enabled = false`). IP de saída e DNS foram conferidos em [ipleak.net](https://ipleak.net) e saem pelo túnel.
+
+## 🌱 Origem e licença
+
+A ideia veio do [tatu-rotate](https://github.com/marciosouza20/tatu-rotate) (OpenVPN, Privoxy e Mubeng); este projeto usa WireGuard, SOCKS5 nativo e controle em tempo de execução. Licença [GPLv3](LICENSE); se código do projeto original for reaproveitado, mantenha o aviso de copyright exigido pela licença BSD-2-Clause do original.

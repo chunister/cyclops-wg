@@ -5,10 +5,10 @@ Duas APIs HTTP separadas, uma por processo, e três credenciais diferentes:
 | Credencial | Quem usa | Vale em |
 |---|---|---|
 | **Token de operador** | Cada operador, com o próprio token | `/pools*` e `/next` do controlador, e como usuário SOCKS5 |
-| **`ADMIN_TOKEN`** | O admin | `GET /status`, `GET /status/ips` e `POST /rotate` do controlador |
+| **`ADMIN_TOKEN`** | O admin | `GET /status`, `GET /status/ips`, `POST /rotate` e `/admin/*` (tokens, usuários SSH, dashboard) do controlador |
 | **Segredo interno** (`X-Internal-Token`) | O controlador, ao falar com o balanceador | Toda a API do balanceador (porta `8081`) |
 
-**Swagger:** o controlador serve a documentação interativa da sua API em `/docs/` (por exemplo `http://127.0.0.1:9090/docs/`, pelo mesmo túnel). Ela é embutida no binário, não usa CDN e abre sem credencial; para o "Try it out" funcionar, clique em "Authorize" e cole o token de operador ou o `ADMIN_TOKEN` (o token digitado não é gravado no navegador). A especificação está em `controller/swagger/openapi.json`, e um teste falha se ela ficar fora de sincronia com as rotas do controlador. A API do balanceador (`8081`) é interna e não aparece lá.
+**Swagger:** o controlador serve a documentação interativa da sua API em `/docs/` (por exemplo `http://127.0.0.1:9090/docs/`, pelo mesmo túnel). Ela é embutida no binário, não usa CDN e abre sem credencial. O texto de abertura orienta o operador: clicar em "Authorize", colar o token dele e usar a seção **Pool do operador** (as rotas de **Admin** respondem `401` com o token de operador, e o uso do proxy SOCKS5 não é uma chamada HTTP, por isso não aparece lá); para o "Try it out" funcionar, clique em "Authorize" e cole o token de operador ou o `ADMIN_TOKEN` (o token digitado não é gravado no navegador). A especificação está em `controller/swagger/openapi.json`, e um teste falha se ela ficar fora de sincronia com as rotas do controlador. A API do balanceador (`8081`) é interna e não aparece lá.
 
 Por padrão tudo escuta só em `127.0.0.1`: o acesso previsto é por túnel SSH ou VPN (veja "Como o operador chega até a VM" e "Segurança" no fim).
 
@@ -208,7 +208,7 @@ curl -s -X DELETE http://127.0.0.1:9090/admin/tokens/9ef16f76074836ee -H "Author
 - O `id` é derivado do token por SHA-256 e não permite recuperá-lo; os 8 primeiros caracteres são o identificador de pool que o balanceador mostra.
 - O rótulo é único (1 a 64 caracteres, sem quebra de linha): repetido dá `409`.
 - A revogação age na hora e sem confirmação: apaga o token e libera o pool do operador, o que fecha também o acesso pelo proxy.
-- **Página de administração:** `http://127.0.0.1:9090/admin/` (pelo túnel). Mostra a lista de tokens e permite criar e revogar. Cole o `ADMIN_TOKEN` para entrar: ele fica só na memória da aba (nada é gravado no navegador) e some ao recarregar ou clicar em "Sair". O token criado aparece uma única vez, com os comandos prontos para o operador. A revogação pede um segundo clique de confirmação. A página sai com CSP fechada (sem script inline, sem recurso externo, sem poder ser embutida em outro site) e sem cache, e todo dado entra por `textContent`, nunca como HTML.
+- **Página de administração:** `http://127.0.0.1:9090/admin/` (pelo túnel). Mostra a lista de tokens e permite criar e revogar. Cole o `ADMIN_TOKEN` para entrar: ele fica só na memória da aba (nada é gravado no navegador) e some ao recarregar ou clicar em "Sair". O token criado aparece uma única vez, junto com o **roteiro do operador** pronto para colar (criar o pool, conferir o IP de saída pelo proxy, ver os gateways e liberar o pool), com botão de copiar e o link para `/docs/`. A revogação pede um segundo clique de confirmação. A página sai com CSP fechada (sem script inline, sem recurso externo, sem poder ser embutida em outro site) e sem cache, e todo dado entra por `textContent`, nunca como HTML.
 - A gravação é atômica e relê o arquivo a cada vez, então tokens criados pelo `add-token.sh` não se perdem. Se o `tokens.json` estiver corrompido, a API recusa gravar (`500`) em vez de sobrescrevê-lo.
 
 ### `/admin/usuarios`: usuários SSH só de túnel
@@ -229,6 +229,7 @@ curl -s -X POST http://127.0.0.1:9090/admin/usuarios/cyc-ana/chave -H "Authoriza
 curl -s -X DELETE http://127.0.0.1:9090/admin/usuarios/cyc-ana -H "Authorization: Bearer SEU_ADMIN_TOKEN"
 ```
 
+- **Roteiro do operador:** ao criar o usuário (ou trocar a chave), a página monta os passos para o operador: salvar a chave (`cat > ~/cyc-ana.key` e `chmod 600`), abrir o túnel (`ssh -i ... -N -L 1080:... -L 9090:...`) e, se houve token, criar o pool, conferir o IP e liberar. O campo "Endereço da VM" é só da página (não é enviado nem gravado): o que o admin digita entra no comando `ssh`; vazio, fica o marcador `IP_DA_VM`.
 - **A chave privada é gerada no servidor, entregue uma única vez e não é guardada** (só a pública vai para o `authorized_keys`, e só a data e o fingerprint para o `users.json`). Perdeu? Gere outra.
 - O nome vira a conta `cyc-<nome>` e o rótulo do token (`a-z`, `0-9` e hífen, até 24 caracteres). O controlador só remove ou troca a chave de contas que ele mesmo criou.
 - A conta não tem shell nem senha, e só abre túnel para o proxy e a API: `Match User` no sshd (um arquivo por usuário em `/etc/ssh/sshd_config.d/`, validado com `sshd -t` antes de recarregar) e, por dentro, `restrict,port-forwarding,permitopen=...` no `authorized_keys`. A chave só é instalada depois que as restrições estão ativas.
